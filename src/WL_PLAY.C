@@ -1,7 +1,6 @@
 // WL_PLAY.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 
 /*
@@ -373,13 +372,29 @@ void PollKeyboardMove (void)
 ===================
 */
 
+union REGS	MouseRegs;
+
+//
+// timedemo (WL_MAIN.C): frames drawn and tics taken by the demo being played
+//
+boolean			timedemo;
+unsigned long	timedemoframes,timedemotics;
+
+void WL_Mouse (int fn, int cx, int dx)
+{
+	MouseRegs.x.ax = fn;
+	MouseRegs.x.cx = cx;
+	MouseRegs.x.dx = dx;
+	int86 (MouseInt,&MouseRegs,&MouseRegs);
+}
+
 void PollMouseMove (void)
 {
 	int	mousexmove,mouseymove;
 
-	Mouse(MDelta);
-	mousexmove = _CX;
-	mouseymove = _DX;
+	WL_Mouse(MDelta,0,0);
+	mousexmove =MouseRegs.x.cx;
+	mouseymove =MouseRegs.x.dx;
 
 	controlx += mousexmove*10/(13-mouseadjustment);
 	controly += mouseymove*20/(13-mouseadjustment);
@@ -452,6 +467,7 @@ void PollJoystickMove (void)
 ===================
 */
 
+
 void PollControls (void)
 {
 	int		max,min,i;
@@ -462,10 +478,22 @@ void PollControls (void)
 //
 	if (demoplayback)
 	{
-		while (TimeCount<lasttimecount+DEMOTICS)
-		;
-		TimeCount = lasttimecount + DEMOTICS;
-		lasttimecount += DEMOTICS;
+		if (timedemo)
+		{
+		//
+		// timedemo: don't wait for the next DEMOTICS; the game logic still advances
+		// DEMOTICS per frame, and the tics the last frame really took are counted
+		//
+			timedemotics -= lasttimecount; lasttimecount = TimeCount;	// TimeCount read once
+			timedemotics += lasttimecount;
+		}
+		else
+		{
+			while (TimeCount<lasttimecount+DEMOTICS)
+			;
+			TimeCount = lasttimecount + DEMOTICS;
+			lasttimecount += DEMOTICS;
+		}
 		tics = DEMOTICS;
 	}
 	else if (demorecord)			// demo recording and playback needs
@@ -760,7 +788,7 @@ void CheckKeys (void)
 		SD_MusicOn();
 		Paused = false;
 		if (MousePresent)
-			Mouse(MDelta);	// Clear accumulated mouse movement
+			WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 		return;
 	}
 
@@ -812,7 +840,7 @@ void CheckKeys (void)
 			playstate = ex_abort;
 		lasttimecount = TimeCount;
 		if (MousePresent)
-			Mouse(MDelta);	// Clear accumulated mouse movement
+			WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 		PM_CheckMainMem ();
 		return;
 	}
@@ -827,7 +855,7 @@ void CheckKeys (void)
 		SETFONTCOLOR(0,15);
 		DebugKeys();
 		if (MousePresent)
-			Mouse(MDelta);	// Clear accumulated mouse movement
+			WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 		lasttimecount = TimeCount;
 		return;
 	}
@@ -1004,8 +1032,8 @@ void StopMusic(void)
 	for (i = 0;i < LASTMUSIC;i++)
 		if (audiosegs[STARTMUSIC + i])
 		{
-			MM_SetPurge(&((memptr)audiosegs[STARTMUSIC + i]),3);
-			MM_SetLock(&((memptr)audiosegs[STARTMUSIC + i]),false);
+			MM_SetPurge(&audiosegs[STARTMUSIC + i],3);
+			MM_SetLock(&audiosegs[STARTMUSIC + i],false);
 		}
 }
 
@@ -1037,8 +1065,8 @@ void StartMusic(void)
 		mmerror = false;
 	else
 	{
-		MM_SetLock(&((memptr)audiosegs[STARTMUSIC + chunk]),true);
-		SD_StartMusic((MusicGroup far *)audiosegs[STARTMUSIC + chunk]);
+		MM_SetLock(&audiosegs[STARTMUSIC + chunk],true);
+		SD_StartMusic((MusicGroup far *)MEMPTR(audiosegs[STARTMUSIC + chunk]));
 	}
 }
 
@@ -1198,6 +1226,11 @@ void UpdatePaletteShifts (void)
 	else
 		red = 0;
 
+	// T44: no wait for the vertical retrace before the palette load. The DAC gets the same
+	// 768 bytes at the same point of the frame sequence (before ThreeDRefresh), so every frame's
+	// palette at its page flip is unchanged; only the wait (up to one refresh, 14.3 ms) goes.
+	// An unsynchronised DAC write can show as sparkle or a colour change part way down the
+	// screen on a real card: to be checked by eye on the TVGA9000i.
 	if (red)
 	{
 		VW_WaitVBL(1);
@@ -1257,6 +1290,14 @@ void FinishPaletteShifts (void)
 =====================
 */
 
+/*
+	LG2B: DoActor calls think and action through ob->state, as the
+	source reads them, instead of through a copy of the far pointer in a stack frame: Watcom
+	stored both words to the stack, tested them there and called through them, and needed the
+	frame for it. ob->state is read again for the call; nothing runs between the test and the
+	call, and the statetypes are never written, so the same function is called with the same
+	argument. Every other step is unchanged.
+*/
 void DoActor (objtype *ob)
 {
 	void (*think)(objtype *);
@@ -1365,12 +1406,13 @@ think:
 long funnyticount;
 
 
+
 void PlayLoop (void)
 {
 	int		give;
 	int	helmetangle;
 
-	playstate = TimeCount = lasttimecount = 0;
+	TimeCount = lasttimecount = 0; playstate = ex_stillplaying;	// not chained: TimeCount is volatile
 	frameon = 0;
 	running = false;
 	anglefrac = 0;
@@ -1380,7 +1422,7 @@ void PlayLoop (void)
 	ClearPaletteShifts ();
 
 	if (MousePresent)
-		Mouse(MDelta);	// Clear accumulated mouse movement
+		WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 
 	if (demoplayback)
 		IN_StartAck ();
@@ -1449,6 +1491,8 @@ void PlayLoop (void)
 
 		if (demoplayback)
 		{
+			if (timedemo)
+				timedemoframes++;
 			if (IN_CheckAck ())
 			{
 				IN_ClearKeysDown ();
@@ -1465,6 +1509,9 @@ void PlayLoop (void)
 		}
 
 	}while (!playstate && !startgame);
+
+	if (demoplayback && timedemo)
+		timedemotics += TimeCount - lasttimecount;	// the last frame
 
 	if (playstate != ex_died)
 		FinishPaletteShifts ();

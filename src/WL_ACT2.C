@@ -1,7 +1,7 @@
 // WL_ACT2.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
+
 
 /*
 =============================================================================
@@ -880,7 +880,7 @@ void SpawnStand (enemy_t which, int tilex, int tiley, int dir)
 	}
 
 
-	map = mapsegs[0]+farmapylookup[tiley]+tilex;
+	map = MAPSEG(0)+farmapylookup[tiley]+tilex;
 	if (*map == AMBUSHTILE)
 	{
 		tilemap[tilex][tiley] = 0;
@@ -1771,13 +1771,11 @@ statetype s_spark3 	= {false,SPR_SPARK3,6,T_Projectile,NULL,&s_spark4};
 statetype s_spark4 	= {false,SPR_SPARK4,6,T_Projectile,NULL,&s_spark1};
 
 
-#pragma argsused
 void A_Slurpie (objtype *ob)
 {
  SD_PlaySound(SLURPIESND);
 }
 
-#pragma argsused
 void A_Breathing (objtype *ob)
 {
  SD_PlaySound(ANGELTIREDSND);
@@ -1816,7 +1814,6 @@ void SpawnAngel (int tilex, int tiley)
 =================
 */
 
-#pragma argsused
 void A_Victory (objtype *ob)
 {
 	playstate = ex_victorious;
@@ -1956,7 +1953,7 @@ moveok:
 	for (y=yl ; y<=yh ; y++)
 		for (x=xl ; x<=xh ; x++)
 		{
-			tile = actorat[x][y];
+			tile = (unsigned)actorat[x][y];		// port: the pointer's offset, as Borland converted it
 			if (!tile)
 				continue;
 			if (tile<256)
@@ -2916,7 +2913,6 @@ void A_MechaSound (objtype *ob)
 }
 
 
-#pragma argsused
 void A_Slurpie (objtype *ob)
 {
  SD_PlaySound(SLURPIESND);
@@ -3709,7 +3705,6 @@ void T_BJYell (objtype *ob)
 ===============
 */
 
-#pragma argsused
 void T_BJDone (objtype *ob)
 {
 	playstate = ex_victorious;				// exit castle tile

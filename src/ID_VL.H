@@ -98,20 +98,14 @@ extern	unsigned	bordercolor;
 // VGA hardware routines
 //
 
-#define VGAWRITEMODE(x) asm{\
-cli;\
-mov dx,GC_INDEX;\
-mov al,GC_MODE;\
-out dx,al;\
-inc dx;\
-in al,dx;\
-and al,252;\
-or al,x;\
-out dx,al;\
-sti;}
+// The same port accesses as the Borland asm{} blocks (out dx,al / in / out; out dx,ax), in C
+#define VGAWRITEMODE(x) {_disable();\
+	outp(GC_INDEX,GC_MODE);\
+	outp(GC_INDEX+1,(inp(GC_INDEX+1)&252)|(x));\
+	_enable();}
 
-#define VGAMAPMASK(x) asm{cli;mov dx,SC_INDEX;mov al,SC_MAPMASK;mov ah,x;out dx,ax;sti;}
-#define VGAREADMAP(x) asm{cli;mov dx,GC_INDEX;mov al,GC_READMAP;mov ah,x;out dx,ax;sti;}
+#define VGAMAPMASK(x) {_disable();outpw(SC_INDEX,SC_MAPMASK|((x)<<8));_enable();}
+#define VGAREADMAP(x) {_disable();outpw(GC_INDEX,GC_READMAP|((x)<<8));_enable();}
 
 
 void VL_Startup (void);
@@ -126,9 +120,12 @@ void VL_ClearVideo (byte color);
 void VL_SetLineWidth (unsigned width);
 void VL_SetSplitScreen (int linenum);
 
-void VL_WaitVBL (int vbls);
+// ID_VL_A.ASM
+int  __cdecl VL_VideoID (void);
+void __cdecl VL_SetCRTC (int crtc);
+void __cdecl VL_WaitVBL (int vbls);
 void VL_CrtcStart (int crtc);
-void VL_SetScreen (int crtc, int pelpan);
+void __cdecl VL_SetScreen (int crtc, int pelpan);
 
 void VL_FillPalette (int red, int green, int blue);
 void VL_SetColor	(int color, int red, int green, int blue);
@@ -147,7 +144,8 @@ void VL_Bar (int x, int y, int width, int height, int color);
 void VL_MungePic (byte far *source, unsigned width, unsigned height);
 void VL_DrawPicBare (int x, int y, byte far *pic, int width, int height);
 void VL_MemToLatch (byte far *source, int width, int height, unsigned dest);
-void VL_ScreenToScreen (unsigned source, unsigned dest,int width, int height);
+void VL_LatchToScreen (unsigned source, int width, int height, int x, int y);
+void __cdecl VL_ScreenToScreen (unsigned source, unsigned dest,int width, int height);
 void VL_MemToScreen (byte far *source, int width, int height, int x, int y);
 void VL_MaskedToScreen (byte far *source, int width, int height, int x, int y);
 

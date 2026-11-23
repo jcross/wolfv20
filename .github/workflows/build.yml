@@ -1,0 +1,70 @@
+name: build
+
+# Every push: build the EXEs with the pinned toolchain and check them against HASHES.
+# A tag v*: also publish a GitHub release with the EXEs and a zip (EXEs, README.md, LICENSE).
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+env:
+  # At this revision SPEARV20.EXE still has Spear of Destiny's signon picture, which the build cuts from the user's SPEAR.EXE (see the Makefile), so CI builds WOLFV20.EXE only.
+  BUILD_SPEAR: "false"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain archives (cache)
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/tc/dl
+          key: toolchain-${{ hashFiles('tools/toolchain.sh') }}
+
+      - name: Toolchain (Open Watcom v2 2026-11-01-Build, NASM 2.14.02; sha256-checked)
+        run: tools/toolchain.sh "$RUNNER_TEMP/tc" >> "$GITHUB_ENV"
+
+      - name: Hygiene
+        run: tools/hygiene.sh
+
+      - name: WOLFV20.EXE
+        run: make -j"$(nproc)" wolf check-wolf WATCOM="$WATCOM" NASM="$NASM"
+
+      - name: SPEARV20.EXE
+        if: env.BUILD_SPEAR == 'true'
+        run: make -j"$(nproc)" spear check-spear WATCOM="$WATCOM" NASM="$NASM"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: exe
+          path: |
+            build/*.EXE
+            build/*.MAP
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          pkg="wolfv20-$tag"
+          mkdir -p "dist/$pkg"
+          cp build/*.EXE README.md LICENSE "dist/$pkg/"
+          (cd dist && zip -r -X "$pkg.zip" "$pkg")
+          {
+            echo "Built from $GITHUB_SHA with Open Watcom v2 (2026-11-01-Build) and NASM 2.14.02."
+            echo
+            echo "sha256:"
+            echo
+            (cd build && sha256sum *.EXE) | sed 's/^/    /'
+            echo
+            echo "The game data is not included: see README.md."
+          } > dist/notes.md
+          gh release create "$tag" build/*.EXE "dist/$pkg.zip" --title "WOLFV20 $tag" --notes-file dist/notes.md

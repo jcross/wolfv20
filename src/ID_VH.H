@@ -48,9 +48,10 @@ typedef struct
 //===========================================================================
 
 
-extern	pictabletype	_seg *pictable;
-extern	pictabletype	_seg *picmtable;
-extern	spritetabletype _seg *spritetable;
+extern	memptr	pictable;		// pictabletype _seg *
+#define	PICTABLE	((pictabletype __far *)MEMPTR(pictable))	// what Borland's pictable[] indexed
+extern	memptr	picmtable;		// pictabletype _seg *
+extern	memptr	spritetable;	// spritetabletype _seg *
 
 extern	byte	fontcolor;
 extern	int	fontnumber;
@@ -63,6 +64,7 @@ extern	int	px,py;
 void VW_InitDoubleBuffer (void);
 int	 VW_MarkUpdateBlock (int x1, int y1, int x2, int y2);
 void VW_UpdateScreen (void);
+void __cdecl VH_UpdateScreen (void);	// ID_VH_A.ASM
 
 //
 // mode independant routines

@@ -1,8 +1,7 @@
 // WL_DEBUG.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
-#include <BIOS.H>
+#include <bios.h>
 
 /*
 =============================================================================
@@ -56,7 +55,6 @@ void DebugMemory (void)
 	int	i;
 	char    scratch[80],str[10];
 	long	mem;
-	spritetype _seg	*block;
 
 	CenterWindow (16,7);
 
@@ -161,12 +159,12 @@ void PicturePause (void)
 //
 
 	ClearMemory ();
-	CA_SetAllPurge();
+	NOT_SPEAR10(CA_SetAllPurge();)		// Spear v1.0 did not purge here (gamesrc-ver-recreation)
 	MM_GetPtr (&buffer,64000);
 	for (p=0;p<4;p++)
 	{
 	   src = MK_FP(0xa000,displayofs);
-	   dest = (byte far *)buffer+p;
+	   dest = (byte far *)MEMPTR(buffer)+p;
 	   VGAREADMAP(p);
 	   for (x=0;x<16000;x++,dest+=4)
 		   *dest = *src++;
@@ -177,18 +175,20 @@ void PicturePause (void)
 	for (p=0;p<4;p++)
 	{
 		src = MK_FP(0xa000,0);
-		dest = (byte far *)buffer+51200+p;
+		dest = (byte far *)MEMPTR(buffer)+51200+p;
 		VGAREADMAP(p);
 		for (x=0;x<3200;x++,dest+=4)
 			*dest = *src++;
 	}
 #endif
 
-	asm	mov	ax,0x13
-	asm	int	0x10
+	_asm {
+		mov	ax,0x13
+		int	0x10
+	}
 
 	dest = MK_FP(0xa000,0);
-	_fmemcpy (dest,buffer,64000);
+	_fmemcpy (dest,MEMPTR(buffer),64000);
 
 	VL_SetPalette (&gamepal);
 
@@ -196,7 +196,7 @@ void PicturePause (void)
 	IN_Shutdown ();
 
 	VW_WaitVBL(70);
-	bioskey(0);
+	_bios_keybrd(_KEYBRD_READ);
 	VW_WaitVBL(70);
 	Quit (NULL);
 }
@@ -213,11 +213,10 @@ void PicturePause (void)
 ================
 */
 
-#pragma warn -pia
 void ShapeTest (void)
 {
 extern	word	NumDigi;
-extern	word	_seg *DigiList;
+extern	memptr	DigiList;	// word _seg *
 static	char	buf[10];
 
 	boolean			done;
@@ -304,8 +303,8 @@ static	char	buf[10];
 				US_PrintUnsigned(NumDigi);
 				for (l = j = k = 0;j < NumDigi;j++)
 				{
-					l += DigiList[(j * 2) + 1];
-					k += (DigiList[(j * 2) + 1] + (PMPageSize - 1)) / PMPageSize;
+					l += ((word far *)MEMPTR(DigiList))[(j * 2) + 1];
+					k += (((word far *)MEMPTR(DigiList))[(j * 2) + 1] + (PMPageSize - 1)) / PMPageSize;
 				}
 				US_Print("\n Total bytes: ");
 				US_PrintUnsigned(l);
@@ -317,11 +316,11 @@ static	char	buf[10];
 				byte far *dp = (byte far *)MK_FP(addr,0);
 				for (j = 0;j < NumDigi;j++)
 				{
-					k = (DigiList[(j * 2) + 1] + (PMPageSize - 1)) / PMPageSize;
+					k = (((word far *)MEMPTR(DigiList))[(j * 2) + 1] + (PMPageSize - 1)) / PMPageSize;
 					if
 					(
-						(i >= PMSoundStart + DigiList[j * 2])
-					&&	(i < PMSoundStart + DigiList[j * 2] + k)
+						(i >= PMSoundStart + ((word far *)MEMPTR(DigiList))[j * 2])
+					&&	(i < PMSoundStart + ((word far *)MEMPTR(DigiList))[j * 2] + k)
 					)
 						break;
 				}
@@ -331,7 +330,7 @@ static	char	buf[10];
 					US_Print("\n Sound #");
 					US_PrintUnsigned(j);
 					US_Print("\n Segment #");
-					US_PrintUnsigned(i - PMSoundStart - DigiList[j * 2]);
+					US_PrintUnsigned(i - PMSoundStart - ((word far *)MEMPTR(DigiList))[j * 2]);
 				}
 				for (j = 0;j < page->length;j += 32)
 				{
@@ -397,7 +396,6 @@ static	char	buf[10];
 	}
 	SD_StopDigitized();
 }
-#pragma warn +pia
 
 
 
@@ -627,7 +625,7 @@ void OverheadRefresh (void)
 			{
 #if 0
 			case mapview:
-				tile = *(mapsegs[0]+farmapylookup[y]+x);
+				tile = *(MAPSEG(0)+farmapylookup[y]+x);
 				break;
 
 			case tilemapview:

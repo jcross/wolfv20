@@ -5,7 +5,10 @@
 //
 
 #include "ID_HEADS.H"
-#pragma hdrstop
+
+// W200 "referenced but never assigned": the compiler does not see the stores
+// that _asm blocks make to locals
+#pragma disable_message(200)
 
 //	Main Mem specific variables
 	boolean			MainPresent;
@@ -40,8 +43,8 @@
 					MainPagesUsed,
 					PMNumBlocks;
 	long			PMFrameCount;
-	PageListStruct	far *PMPages,
-					_seg *PMSegPages;
+	PageListStruct	far *PMPages;
+	memptr			PMSegPages;		// PageListStruct _seg *: the MM owner of PMPages
 
 static	char		*ParmStrings[] = {"nomain","noems","noxms",nil};
 
@@ -51,19 +54,25 @@ static	char		*ParmStrings[] = {"nomain","noems","noxms",nil};
 //
 /////////////////////////////////////////////////////////////////////////////
 
+
 //
 //	PML_MapEMS() - Maps a logical page to a physical page
 //
 void
 PML_MapEMS(word logical,word physical)
 {
-	_AL = physical;
-	_BX = logical;
-	_DX = EMSHandle;
-	_AH = EMS_MAPPAGE;
-asm	int	EMS_INT
+	byte	status;
 
-	if (_AH)
+	_asm {
+		mov	al,byte ptr physical
+		mov	bx,logical
+		mov	dx,EMSHandle
+		mov	ah,EMS_MAPPAGE
+		int	EMS_INT
+		mov	status,ah
+	}
+
+	if (status)
 		Quit("PML_MapEMS: Page mapping failed");
 }
 
@@ -84,59 +93,66 @@ PML_StartupEMS(void)
 	int		i;
 	long	size;
 
+	word	ok,frame,pages,handle;
+
 	EMSPresent = false;			// Assume that we'll fail
 	EMSAvail = 0;
 
-	_DX = (word)EMMDriverName;
-	_AX = 0x3d00;
-	geninterrupt(0x21);			// try to open EMMXXXX0 device
-asm	jnc	gothandle
-	goto error;
+	// The same DOS/EMS call sequence as the Borland pseudo-register code:
+	// the device handle stays in BX for the info, status and close calls,
+	// and a failed status check leaves the handle open, as it did.
+	_asm {
+		mov	ok,0
+		mov	dx,offset EMMDriverName
+		mov	ax,0x3d00
+		int	0x21				// try to open EMMXXXX0 device
+		jc	fail
+		mov	bx,ax
+		mov	ax,0x4400
+		int	0x21				// get device info
+		jc	fail
+		and	dx,0x80
+		jz	fail
+		mov	ax,0x4407
+		int	0x21				// get status
+		jc	fail
+		or	al,al
+		jz	fail
+		mov	ah,0x3e
+		int	0x21				// close handle
 
-gothandle:
-	_BX = _AX;
-	_AX = 0x4400;
-	geninterrupt(0x21);			// get device info
-asm	jnc	gotinfo;
-	goto error;
+		mov	ah,EMS_STATUS
+		int	EMS_INT
+		or	ah,ah
+		jnz	fail				// make sure EMS hardware is present
 
-gotinfo:
-asm	and	dx,0x80
-	if (!_DX)
+		mov	ah,EMS_VERSION
+		int	EMS_INT
+		or	ah,ah
+		jnz	fail
+		cmp	al,0x32				// only work on EMS 3.2 or greater (silly, but...)
+		jb	fail
+
+		mov	ah,EMS_GETFRAME
+		int	EMS_INT
+		or	ah,ah
+		jnz	fail				// find the page frame address
+		mov	frame,bx
+
+		mov	ah,EMS_GETPAGES
+		int	EMS_INT
+		or	ah,ah
+		jnz	fail
+		mov	pages,bx
+		mov	ok,1
+	fail:
+	}
+	if (!ok)
 		goto error;
-
-	_AX = 0x4407;
-	geninterrupt(0x21);			// get status
-asm	jc	error
-	if (!_AL)
-		goto error;
-
-	_AH = 0x3e;
-	geninterrupt(0x21);			// close handle
-
-	_AH = EMS_STATUS;
-	geninterrupt(EMS_INT);
-	if (_AH)
-		goto error;				// make sure EMS hardware is present
-
-	_AH = EMS_VERSION;
-	geninterrupt(EMS_INT);
-	if (_AH || (_AL < 0x32))	// only work on EMS 3.2 or greater (silly, but...)
-		goto error;
-
-	_AH = EMS_GETFRAME;
-	geninterrupt(EMS_INT);
-	if (_AH)
-		goto error;				// find the page frame address
-	EMSPageFrame = _BX;
-
-	_AH = EMS_GETPAGES;
-	geninterrupt(EMS_INT);
-	if (_AH)
-		goto error;
-	if (_BX < 2)
+	EMSPageFrame = frame;
+	if (pages < 2)
 		goto error;         	// Require at least 2 pages (32k)
-	EMSAvail = _BX;
+	EMSAvail = pages;
 
 	// Don't hog all available EMS
 	size = EMSAvail * (long)EMSPageSize;
@@ -146,12 +162,16 @@ asm	jc	error
 		EMSAvail = size / EMSPageSize;
 	}
 
-	_AH = EMS_ALLOCPAGES;
-	_BX = EMSAvail;
-	geninterrupt(EMS_INT);
-	if (_AH)
+	_asm {
+		mov	ah,EMS_ALLOCPAGES
+		mov	bx,EMSAvail
+		int	EMS_INT
+		mov	ok,ax
+		mov	handle,dx
+	}
+	if (ok >> 8)				// AH: error code
 		goto error;
-	EMSHandle = _DX;
+	EMSHandle = handle;
 
 	mminfo.EMSmem += EMSAvail * (long)EMSPageSize;
 
@@ -171,12 +191,17 @@ error:
 void
 PML_ShutdownEMS(void)
 {
+	byte	status;
+
 	if (EMSPresent)
 	{
-	asm	mov	ah,EMS_FREEPAGES
-	asm	mov	dx,[EMSHandle]
-	asm	int	EMS_INT
-		if (_AH)
+		_asm {
+			mov	ah,EMS_FREEPAGES
+			mov	dx,EMSHandle
+			int	EMS_INT
+			mov	status,ah
+		}
+		if (status)
 			Quit ("PML_ShutdownEMS: Error freeing EMS");
 	}
 }
@@ -196,34 +221,48 @@ PML_ShutdownEMS(void)
 boolean
 PML_StartupXMS(void)
 {
+	word	present,result,handle; SPEAR10_ONLY(byte xmsbl;)	// Spear v1.0 tested BL (gamesrc-ver-recreation)
+
 	XMSPresent = false;					// Assume failure
 	XMSAvail = 0;
 
-asm	mov	ax,0x4300
-asm	int	XMS_INT         				// Check for presence of XMS driver
-	if (_AL != 0x80)
+	_asm {
+		mov	ax,0x4300
+		int	XMS_INT						// Check for presence of XMS driver
+		mov	present,ax
+	}
+	if ((byte)present != 0x80)			// AL
 		goto error;
 
 
-asm	mov	ax,0x4310
-asm	int	XMS_INT							// Get address of XMS driver
-asm	mov	[WORD PTR XMSDriver],bx
-asm	mov	[WORD PTR XMSDriver+2],es		// function pointer to XMS driver
-
-	XMS_CALL(XMS_QUERYFREE);			// Find out how much XMS is available
-	XMSAvail = _AX;
-	if (!_AX)				// AJR: bugfix 10/8/92
+	_asm {
+		mov	ax,0x4310
+		int	XMS_INT						// Get address of XMS driver
+		mov	word ptr XMSDriver,bx
+		mov	word ptr XMSDriver+2,es		// function pointer to XMS driver
+		mov	ah,XMS_QUERYFREE
+		call	dword ptr XMSDriver		// Find out how much XMS is available
+		mov	result,ax
+		SPEAR10_ONLY(mov xmsbl,bl)
+	}
+	XMSAvail = result;
+	if (SPEAR10_ONLY(xmsbl) NOT_SPEAR10(!result))	// AJR: bugfix 10/8/92 (v1.0: BL, the error code)
 		goto error;
 
 	XMSAvail &= ~(PMPageSizeKB - 1);	// Round off to nearest page size
 	if (XMSAvail < (PMPageSizeKB * 2))	// Need at least 2 pages
 		goto error;
 
-	_DX = XMSAvail;
-	XMS_CALL(XMS_ALLOC);				// And do the allocation
-	XMSHandle = _DX;
-
-	if (!_AX)				// AJR: bugfix 10/8/92
+	_asm {
+		mov	dx,XMSAvail
+		mov	ah,XMS_ALLOC
+		call	dword ptr XMSDriver		// And do the allocation
+		mov	handle,dx
+		mov	result,ax
+		SPEAR10_ONLY(mov xmsbl,bl)
+	}
+	XMSHandle = handle;
+	if (SPEAR10_ONLY(xmsbl) NOT_SPEAR10(!result))	// AJR: bugfix 10/8/92 (v1.0: BL, the error code)
 	{
 		XMSAvail = 0;
 		goto error;
@@ -244,6 +283,7 @@ void
 PML_XMSCopy(boolean toxms,byte far *addr,word xmspage,word length)
 {
 	longword	xoffset;
+	word		result;
 	struct
 	{
 		longword	length;
@@ -264,11 +304,17 @@ PML_XMSCopy(boolean toxms,byte far *addr,word xmspage,word length)
 	copy.target_handle = toxms? XMSHandle : 0;
 	copy.target_offset = toxms? xoffset : (long)addr;
 
-asm	push si
-	_SI = (word)&copy;
-	XMS_CALL(XMS_MOVE);
-asm	pop	si
-	if (!_AX)
+	// DS:SI -> copy: the struct is on the stack, so this relies on SS == DS,
+	// as the Borland code did
+	_asm {
+		push	si
+		lea	si,copy
+		mov	ah,XMS_MOVE
+		call	dword ptr XMSDriver
+		pop	si
+		mov	result,ax
+	}
+	if (!result)
 		Quit("PML_XMSCopy: Error on copy");
 }
 
@@ -303,11 +349,19 @@ PML_CopyFromXMS(byte far *target,int sourcepage,word length)
 void
 PML_ShutdownXMS(void)
 {
+	byte	error;
+
 	if (XMSPresent)
 	{
-		_DX = XMSHandle;
-		XMS_CALL(XMS_FREE);
-		if (_BL)
+		// Borland tested BL (the driver's error code), which a successful
+		// call leaves as it was; BX is not set here either
+		_asm {
+			mov	dx,XMSHandle
+			mov	ah,XMS_FREE
+			call	dword ptr XMSDriver
+			mov	error,bl
+		}
+		if (error)
 			Quit("PML_ShutdownXMS: Error freeing XMS");
 	}
 }
@@ -332,6 +386,7 @@ PM_SetMainMemPurge(int level)
 		if (MainMemPages[i])
 			MM_SetPurge(&MainMemPages[i],level);
 }
+
 
 //
 //	PM_CheckMainMem() - If something besides the Page Mgr makes requests of
@@ -486,7 +541,7 @@ PML_OpenPageFile(void)
 {
 	int				i;
 	long			size;
-	void			_seg *buf;
+	memptr			buf;
 	longword		far *offsetptr;
 	word			far *lengthptr;
 	PageListStruct	far *page;
@@ -502,17 +557,17 @@ PML_OpenPageFile(void)
 
 	// Allocate and clear the page list
 	PMNumBlocks = ChunksInFile;
-	MM_GetPtr(&(memptr)PMSegPages,sizeof(PageListStruct) * PMNumBlocks);
-	MM_SetLock(&(memptr)PMSegPages,true);
-	PMPages = (PageListStruct far *)PMSegPages;
+	MM_GetPtr(&PMSegPages,sizeof(PageListStruct) * PMNumBlocks);
+	MM_SetLock(&PMSegPages,true);
+	PMPages = (PageListStruct far *)MEMPTR(PMSegPages);
 	_fmemset(PMPages,0,sizeof(PageListStruct) * PMNumBlocks);
 
 	// Read in the chunk offsets
 	size = sizeof(longword) * ChunksInFile;
 	MM_GetPtr(&buf,size);
-	if (!CA_FarRead(PageFile,(byte far *)buf,size))
+	if (!CA_FarRead(PageFile,(byte far *)MEMPTR(buf),size))
 		Quit("PML_OpenPageFile: Offset read failed");
-	offsetptr = (longword far *)buf;
+	offsetptr = (longword far *)MEMPTR(buf);
 	for (i = 0,page = PMPages;i < ChunksInFile;i++,page++)
 		page->offset = *offsetptr++;
 	MM_FreePtr(&buf);
@@ -520,9 +575,9 @@ PML_OpenPageFile(void)
 	// Read in the chunk lengths
 	size = sizeof(word) * ChunksInFile;
 	MM_GetPtr(&buf,size);
-	if (!CA_FarRead(PageFile,(byte far *)buf,size))
+	if (!CA_FarRead(PageFile,(byte far *)MEMPTR(buf),size))
 		Quit("PML_OpenPageFile: Length read failed");
-	lengthptr = (word far *)buf;
+	lengthptr = (word far *)MEMPTR(buf);
 	for (i = 0,page = PMPages;i < ChunksInFile;i++,page++)
 		page->length = *lengthptr++;
 	MM_FreePtr(&buf);
@@ -538,10 +593,11 @@ PML_ClosePageFile(void)
 		close(PageFile);
 	if (PMSegPages)
 	{
-		MM_SetLock(&(memptr)PMSegPages,false);
-		MM_FreePtr(&(void _seg *)PMSegPages);
+		MM_SetLock(&PMSegPages,false);
+		MM_FreePtr(&PMSegPages);
 	}
 }
+
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -557,7 +613,7 @@ PML_ClosePageFile(void)
 //  		use the physical page specified by the lock type
 //
 #if 1
-#pragma argsused	// DEBUG - remove lock parameter
+// DEBUG - remove lock parameter
 memptr
 PML_GetEMSAddress(int page,PMLockType lock)
 {
@@ -635,7 +691,7 @@ PM_GetPageAddress(int pagenum)
 	else if (page->emsPage != -1)
 		return(PML_GetEMSAddress(page->emsPage,page->locked));
 	else
-		return(nil);
+		return(0);
 }
 
 //
@@ -724,7 +780,7 @@ PML_PutPageInXMS(int pagenum)
 		page->xmsPage = PMPages[usexms].xmsPage;
 		PMPages[usexms].xmsPage = -1;
 	}
-	PML_CopyToXMS(PM_GetPageAddress(pagenum),page->xmsPage,page->length);
+	PML_CopyToXMS((byte far *)MEMPTR(PM_GetPageAddress(pagenum)),page->xmsPage,page->length);
 }
 
 //
@@ -789,7 +845,7 @@ PML_GetAPageBuffer(int pagenum,boolean mainonly)
 	{
 		// There's remaining EMS - use it
 		page->emsPage = EMSPagesUsed++;
-		addr = PML_GetEMSAddress(page->emsPage,page->locked);
+		addr = MEMPTR(PML_GetEMSAddress(page->emsPage,page->locked));
 	}
 	else if (MainPagesUsed < MainPagesAvail)
 	{
@@ -805,14 +861,14 @@ PML_GetAPageBuffer(int pagenum,boolean mainonly)
 		}
 		if (n == -1)
 			Quit("PML_GetPageBuffer: MainPagesAvail lied");
-		addr = MainMemPages[n];
+		addr = MEMPTR(MainMemPages[n]);
 		if (!addr)
 			Quit("PML_GetPageBuffer: Purged main block");
 		page->mainPage = n;
 		MainPagesUsed++;
 	}
 	else
-		addr = PML_TransferPageSpace(PML_GiveLRUPage(mainonly),pagenum);
+		addr = MEMPTR(PML_TransferPageSpace(PML_GiveLRUPage(mainonly),pagenum));
 
 	if (!addr)
 		Quit("PML_GetPageBuffer: Search failed");
@@ -832,7 +888,7 @@ memptr
 PML_GetPageFromXMS(int pagenum,boolean mainonly)
 {
 	byte			far *checkaddr;
-	memptr			addr = nil;
+	memptr			addr = 0;
 	PageListStruct	far *page;
 
 	page = &PMPages[pagenum];
@@ -843,7 +899,7 @@ PML_GetPageFromXMS(int pagenum,boolean mainonly)
 		if (FP_OFF(checkaddr))
 			Quit("PML_GetPageFromXMS: Non segment pointer");
 		addr = (memptr)FP_SEG(checkaddr);
-		PML_CopyFromXMS(addr,page->xmsPage,page->length);
+		PML_CopyFromXMS((byte far *)MEMPTR(addr),page->xmsPage,page->length);
 		XMSProtectPage = -1;
 	}
 
@@ -872,7 +928,7 @@ PML_LoadPage(int pagenum,boolean mainonly)
 //		Then, check XMS
 //		If not in XMS, load into Main Memory or EMS
 //
-#pragma warn -pia
+
 memptr
 PM_GetPage(int pagenum)
 {
@@ -880,6 +936,7 @@ PM_GetPage(int pagenum)
 
 	if (pagenum >= ChunksInFile)
 		Quit("PM_GetPage: Invalid page request");
+
 
 #if 0	// for debugging
 asm	mov	dx,STATUS_REGISTER_1
@@ -921,7 +978,6 @@ asm	out	dx,al
 
 	return(result);
 }
-#pragma warn +pia
 
 //
 //	PM_SetPageLock() - Sets the lock type on a given page
@@ -1038,8 +1094,8 @@ PM_Preload(boolean (*update)(word current,word total))
 			if (p->length > PMPageSize)
 				Quit("PM_Preload: Page too long");
 
-			PML_ReadFromFile((byte far *)addr,p->offset,p->length);
-			PML_CopyToXMS((byte far *)addr,p->xmsPage,p->length);
+			PML_ReadFromFile((byte far *)MEMPTR(addr),p->offset,p->length);
+			PML_CopyToXMS((byte far *)MEMPTR(addr),p->xmsPage,p->length);
 
 			page++;
 			current++;
@@ -1048,7 +1104,7 @@ PM_Preload(boolean (*update)(word current,word total))
 		}
 
 		p = &PMPages[oogypage];
-		PML_ReadFromFile((byte far *)addr,p->offset,p->length);
+		PML_ReadFromFile((byte far *)MEMPTR(addr),p->offset,p->length);
 	}
 
 	update(total,total);

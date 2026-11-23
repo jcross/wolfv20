@@ -1,7 +1,6 @@
 // WL_INTER.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 
 //==========================================================================
@@ -39,7 +38,7 @@ void EndScreen (int palette, int screen)
 	CA_CacheScreen (screen);
 	VW_UpdateScreen ();
 	CA_CacheGrChunk (palette);
-	VL_FadeIn(0,255,grsegs[palette],30);
+	VL_FadeIn(0,255,MEMPTR(grsegs[palette]),30);
 	UNCACHEGRCHUNK (palette);
 	IN_ClearKeysDown ();
 	IN_Ack ();
@@ -54,7 +53,7 @@ void EndSpear(void)
 	CA_CacheScreen (ENDSCREEN3PIC);
 	VW_UpdateScreen ();
 	CA_CacheGrChunk (END3PALETTE);
-	VL_FadeIn(0,255,grsegs[END3PALETTE],30);
+	VL_FadeIn(0,255,MEMPTR(grsegs[END3PALETTE]),30);
 	UNCACHEGRCHUNK (END3PALETTE);
 	fontnumber = 0;
 	fontcolor = 0xd0;
@@ -158,7 +157,7 @@ void Victory (void)
 #endif
 
 
-	VWB_Bar (0,0,320,200-STATUSLINES,127);
+	VWB_Bar (0,0,320,200-STATUSLINES,127); SPEAR10_ONLY(VWB_DrawPic (8,4,L_BJWINSPIC);)	// v1.0: BJ first (gamesrc-ver-recreation)
 #ifdef JAPAN
 #ifndef JAPDEMO
 	CA_CacheGrChunk(C_ENDRATIOSPIC);
@@ -184,7 +183,7 @@ void Victory (void)
 
 #endif
 
-#ifndef JAPDEMO
+#if !defined(JAPDEMO) && !defined(SPEAR10)
 	VWB_DrawPic (8,4,L_BJWINSPIC);
 #endif
 
@@ -298,7 +297,6 @@ void Victory (void)
 
 //==========================================================================
 
-#ifndef JAPAN
 /*
 ==================
 =
@@ -323,7 +321,6 @@ void PG13 (void)
 
 	VW_FadeOut ();
 }
-#endif
 
 
 //==========================================================================
@@ -591,7 +588,7 @@ void LevelCompleted (void)
 
 	 Write(14,7,STR_BONUS"     0");
 	 Write(16,10,STR_TIME);
-	 Write(16,12,STR_PAR);
+	 Write(16,12,STR_PAR); SPEAR10_ONLY(Write(26,12,parTimes[gamestate.episode*10+mapon].timestr);)	// v1.0 (gamesrc-ver-recreation)
 
 	 #ifdef SPANISH
 	 Write(11,14,    STR_RAT2KILL);
@@ -608,7 +605,7 @@ void LevelCompleted (void)
 
 	 #ifdef SPANISH
 	 Write(30,12,parTimes[gamestate.episode*10+mapon].timestr);
-	 #else
+	 #elif !defined(SPEAR10)
 	 Write(26,12,parTimes[gamestate.episode*10+mapon].timestr);
 	 #endif
 
@@ -1312,7 +1309,6 @@ void NonShareware(void)
 #endif
 
 #ifdef SPEAR
-#ifndef SPEARDEMO
 ////////////////////////////////////////////////////////
 //
 // COPY PROTECTION FOR FormGen
@@ -1706,13 +1702,16 @@ void CopyProtection(void)
 
 	_fstrcpy(message,DosMessages[US_RndT()%9]);
 
-	_AX = 3;
-	geninterrupt(0x10);
+	{
+		union REGS r;
+
+		r.x.ax = 3;
+		int86(0x10,&r,&r);
+	}
 
 	printf("%s\n",message);
 	exit(1);
 }
 
-#endif // SPEARDEMO
 #endif // SPEAR
 //===========================================================================

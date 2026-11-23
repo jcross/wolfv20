@@ -2,7 +2,6 @@
 
 #include <conio.h>
 #include "WL_DEF.H"
-#pragma hdrstop
 
 
 /*
@@ -31,6 +30,34 @@
 
 #define VIEWWIDTH       256                     // size of view window
 #define VIEWHEIGHT      144
+
+void PG13 (void);
+
+//
+// Borland conio's gotoxy and clrscr, for the text screens at exit: BIOS INT 10h
+//
+static void gotoxy (int x, int y)
+{
+	union REGS r;
+
+	r.h.ah = 2;
+	r.h.bh = 0;
+	r.h.dh = y-1;
+	r.h.dl = x-1;
+	int86 (0x10,&r,&r);
+}
+
+static void clrscr (void)
+{
+	union REGS r;
+
+	r.x.ax = 0x0600;		// scroll the whole 80x25 screen up: blank it
+	r.h.bh = 0x07;
+	r.x.cx = 0;
+	r.x.dx = 0x184f;
+	int86 (0x10,&r,&r);
+	gotoxy (1,1);
+}
 
 /*
 =============================================================================
@@ -237,28 +264,12 @@ void WriteConfig(void)
 ========================
 */
 
-char    *JHParmStrings[] = {"no386",nil};
+// Open Watcom port: the original patched Borland's long divide (H_LDIV.ASM) to use the 386
+// IDIV when CheckIs386 said yes. Watcom's own long divide is 8086 code and there is no 386
+// path to patch, so IsA386 (which nothing reads) stays false.
 void Patch386 (void)
 {
-extern void far jabhack2(void);
-extern int far  CheckIs386(void);
-
-	int     i;
-
-	for (i = 1;i < _argc;i++)
-		if (US_CheckParm(_argv[i],JHParmStrings) == 0)
-		{
-			IsA386 = false;
-			return;
-		}
-
-	if (CheckIs386())
-	{
-		IsA386 = true;
-		jabhack2();
-	}
-	else
-		IsA386 = false;
+	IsA386 = false;
 }
 
 //===========================================================================
@@ -367,7 +378,7 @@ boolean SaveTheGame(int file,int x,int y)
 	checksum = DoChecksum((byte far *)&gamestate,sizeof(gamestate),checksum);
 
 	DiskFlopAnim(x,y);
-#ifdef SPEAR
+#if defined(SPEAR) && !defined(SPEAR10)	// Spear v1.0 saved only 8 levels' ratios (gamesrc-ver-recreation)
 	CA_FarWrite (file,(void far *)&LevelRatios[0],sizeof(LRstruct)*20);
 	checksum = DoChecksum((byte far *)&LevelRatios[0],sizeof(LRstruct)*20,checksum);
 #else
@@ -453,7 +464,7 @@ boolean LoadTheGame(int file,int x,int y)
 	checksum = DoChecksum((byte far *)&gamestate,sizeof(gamestate),checksum);
 
 	DiskFlopAnim(x,y);
-#ifdef SPEAR
+#if defined(SPEAR) && !defined(SPEAR10)	// Spear v1.0 loaded only 8 (gamesrc-ver-recreation)
 	CA_FarRead (file,(void far *)&LevelRatios[0],sizeof(LRstruct)*20);
 	checksum = DoChecksum((byte far *)&LevelRatios[0],sizeof(LRstruct)*20,checksum);
 #else
@@ -723,7 +734,6 @@ void SetupWalls (void)
 =
 ==========================
 */
-
 void SignonScreen (void)                        // VGA version
 {
 	unsigned        segstart,seglength;
@@ -805,7 +815,6 @@ void FinishSignon (void)
 		VW_WaitVBL(3*70);
 #endif
 }
-
 //===========================================================================
 
 /*
@@ -1152,6 +1161,12 @@ void InitGame (void)
 	else
 		virtualreality = false;
 
+	if (MS_CheckParm ("timedemo"))
+	{
+		timedemo = true;
+		NoWait = true;			// no signon, PG13 or title waits
+	}
+
 	MM_Startup ();                  // so the signon screen can be freed
 
 	SignonScreen ();
@@ -1163,7 +1178,6 @@ void InitGame (void)
 	SD_Startup ();
 	CA_Startup ();
 	US_Startup ();
-
 
 #ifndef SPEAR
 	if (mminfo.mainmem < 235000L)
@@ -1228,7 +1242,6 @@ void InitGame (void)
 
 	CA_CacheGrChunk(STARTFONT);
 	MM_SetLock (&grsegs[STARTFONT],true);
-
 	LoadLatchMem ();
 	BuildTables ();          // trig tables
 	SetupWalls ();
@@ -1261,7 +1274,8 @@ close(profilehandle);
 	if (virtualreality)
 	{
 		NoWait = true;
-		geninterrupt(0x60);
+		_asm int 0x60
+
 	}
 }
 
@@ -1338,6 +1352,47 @@ void NewViewSize (int width)
 /*
 ==========================
 =
+= TimeDemo
+=
+= Plays demos first..last with timedemo set, then exits to DOS printing
+= "demo K: frames F, tics T, fps X.XX" for each. Integer math only, so no 8087 is needed.
+=
+==========================
+*/
+
+timedemo_t	timedemoresults[4];
+
+void TimeDemo (int first, int last)
+{
+	int				i;
+	unsigned long	hundredths;
+
+	for (i=first;i<=last;i++)
+	{
+		timedemoframes = timedemotics = 0;
+		PlayDemo (i);
+		timedemoresults[i].frames = timedemoframes;
+		timedemoresults[i].tics = timedemotics;
+		timedemoresults[i].done = true;
+	}
+
+	ShutdownId ();
+	for (i=first;i<=last;i++)
+	{
+		hundredths = timedemoresults[i].tics ?
+			(timedemoresults[i].frames*TickBase*100 + timedemoresults[i].tics/2)
+			/ timedemoresults[i].tics : 0;
+		printf ("demo %d: frames %lu, tics %lu, fps %lu.%02lu\n",i,
+			timedemoresults[i].frames,timedemoresults[i].tics,hundredths/100,hundredths%100);
+	}
+	exit (0);
+}
+
+//===========================================================================
+
+/*
+==========================
+=
 = Quit
 =
 ==========================
@@ -1349,10 +1404,11 @@ void Quit (char *error)
 	memptr	screen;
 
 	if (virtualreality)
-		geninterrupt(0x61);
+		_asm int 0x61
+
 
 	ClearMemory ();
-	if (!*error)
+	if (!error || !*error)	// Quit(NULL): Borland's DS:0000 held zeros, Watcom's null area holds 01h bytes
 	{
 	 #ifndef JAPAN
 	 CA_CacheGrChunk (ORDERSCREEN);
@@ -1445,6 +1501,29 @@ void    DemoLoop (void)
 
 
 //
+// timedemo: straight into the demos, nothing to wait for
+//
+	if (timedemo)
+	{
+		int		demo = -1;
+		char	*parm;
+
+		for (i = 1;i < _argc-1;i++)	// "timedemo K": that demo only
+		{
+			parm = _argv[i];
+			while (*parm && !isalpha(*parm))	// as MS_CheckParm
+				parm++;
+			if (!stricmp(parm,"timedemo") && _argv[i+1][0] >= '0' && _argv[i+1][0] <= '3'
+				&& !_argv[i+1][1])
+				demo = _argv[i+1][0]-'0';
+		}
+		if (demo == -1)
+			TimeDemo (0,3);
+		else
+			TimeDemo (demo,demo);
+	}
+
+//
 // main game cycle
 //
 
@@ -1504,7 +1583,7 @@ void    DemoLoop (void)
 			VWB_DrawPic (0,80,TITLE2PIC);
 			UNCACHEGRCHUNK (TITLE2PIC);
 			VW_UpdateScreen ();
-			VL_FadeIn(0,255,grsegs[TITLEPALETTE],30);
+			VL_FadeIn(0,255,MEMPTR(grsegs[TITLEPALETTE]),30);
 
 			UNCACHEGRCHUNK (TITLEPALETTE);
 #else
@@ -1583,7 +1662,7 @@ void    DemoLoop (void)
 
 char    *nosprtxt[] = {"nospr",nil};
 
-void main (void)
+int main (void)
 {
 	int     i;
 
@@ -1613,4 +1692,3 @@ void main (void)
 
 	Quit("Demo loop exited???");
 }
-

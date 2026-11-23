@@ -28,10 +28,6 @@
 
 #include "ID_HEADS.H"
 
-#pragma	hdrstop
-
-#pragma	warn	-pia
-
 
 //	Global variables
 		char		*abortprogram;
@@ -75,10 +71,11 @@ static	boolean		US_Started;
 //			from DOS.
 //
 ///////////////////////////////////////////////////////////////////////////
-#pragma	warn	-par
-#pragma	warn	-rch
-int
-USL_HardError(word errval,int ax,int bp,int si)
+//	Borland's harderr() called USL_HardError(errval,ax,bp,si) and the code read DI (the
+//	error code) with _DI. Watcom's _harderr() passes the INT 24h AX as deverr, DI as errcode
+//	and BP:SI as devhdr; the return values (0 ignore, 1 retry, 2 abort) are the same.
+static int __far
+USL_HardError(unsigned deverr,unsigned errcode,unsigned far *devhdr)
 {
 #define IGNORE  0
 #define RETRY   1
@@ -87,11 +84,13 @@ extern	void	ShutdownId(void);
 
 static	char		buf[32];
 static	WindowRec	wr;
-		int			di;
+		int			di,ax;
 		char		c,*s,*t;
 
 
-	di = _DI;
+	(void)devhdr;
+	ax = deverr;
+	di = errcode;
 
 	if (ax < 0)
 		s = "Device Error";
@@ -121,7 +120,7 @@ static	WindowRec	wr;
 	VW_UpdateScreen();
 	IN_ClearKeysDown();
 
-asm	sti	// Let the keyboard interrupts come through
+	_asm	sti	// Let the keyboard interrupts come through
 
 	while (true)
 	{
@@ -156,8 +155,6 @@ oh_kill_me:
 #undef	RETRY
 #undef	ABORT
 }
-#pragma	warn	+par
-#pragma	warn	+rch
 
 
 ///////////////////////////////////////////////////////////////////////////
@@ -173,7 +170,7 @@ US_Startup(void)
 	if (US_Started)
 		return;
 
-	harderr(USL_HardError);	// Install the fatal error handler
+	_harderr(USL_HardError);	// Install the fatal error handler
 
 	US_InitRndT(true);		// Initialize the random number generator
 
@@ -604,15 +601,17 @@ US_LineInput(int x,int y,char *buf,char *def,boolean escok,
 		if (cursorvis)
 			USL_XORICursor(x,y,s,cursor);
 
-	asm	pushf
-	asm	cli
+	_asm {
+		pushf
+		cli
+	}
 
 		sc = LastScan;
 		LastScan = sc_None;
 		c = LastASCII;
 		LastASCII = key_None;
 
-	asm	popf
+	_asm	popf
 
 		switch (sc)
 		{

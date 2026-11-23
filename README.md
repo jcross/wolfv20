@@ -1,4 +1,108 @@
-# Wolfenstein 3D: id Software's source release
+# WOLFV20 and SPEARV20
 
-The source code of Wolfenstein 3D as id Software released it in 1995 (src/, id's WOLFSRC tree),
-under id's Limited Use Software License (LICENSE). id's own notes are in src/README/.
+Wolfenstein 3D and Spear of Destiny, fast on an XT-class PC with a NEC V20.
+
+WOLFV20.EXE (Wolfenstein 3D 1.4) and SPEARV20.EXE (Spear of Destiny 1.0) are builds of id
+Software's source code, ported to Open Watcom v2 and NASM and rewritten where it counts for a
+NEC V20 at 9.55 MHz with a VGA card on the 8-bit bus. They keep the largest view (304 x 152)
+and the game itself: the demos play as in the originals. On a Monotech NuXT, Wolfenstein 3D
+goes from 2.0 to 8.7 frames a second.
+
+The speed comes in two parts. Seven rounds of exact work (a raycaster for the V20, compiled
+scalers in a compact encoding, sprites and game logic in assembly, fewer EMS maps, a music
+timer that interrupts only when needed) make the game two and a half times as fast without
+changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
+sprites that are small on the screen stay at full detail.
+
+> This revision is one stage of the repository's history: **Port to Open Watcom v2 and NASM, exact to the originals**. The release builds,
+> WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
+
+## Requirements
+
+- A PC with a NEC V20 or V30, or any other CPU that has the 80186 instructions (80186, 80188,
+  and every 286 or later). An 8088 or 8086 cannot run it. An 8087 is not needed.
+- VGA. The work was measured on a Trident TVGA9000i on the 8-bit bus.
+- 640 KB of memory; EMS is recommended, as for the original game.
+- DOS (tested with PC DOS 7).
+- The game data, which is not included: Wolfenstein 3D 1.4, the full version (the *.WL6 files,
+  as in the GOG release), and for SPEARV20 Spear of Destiny 1.0, the FormGen release (the *.SOD
+  files; other versions have not been tried).
+- Sound as in the original: AdLib music and effects, Sound Blaster digitized effects, PC speaker.
+
+## Running
+
+Copy WOLFV20.EXE into the directory that holds the Wolfenstein 3D *.WL6 files, or SPEARV20.EXE
+next to the Spear of Destiny *.SOD files, and start it there. It shows "Wolfenstein 3D (V20) -
+loading..." while it loads; then the title comes up. The game is the original game, with its
+menus, options and keys (F1 in play does nothing: the boss key is gone).
+
+`WOLFV20 timedemo` plays the four demos as fast as the machine can and prints the frames, tics
+and frames per second of each; `WOLFV20 timedemo 0` plays demo 0 only. The numbers below were
+measured this way.
+
+## Performance
+
+Frames per second on a Monotech NuXT v2.0 (NEC V20 at 9.55 MHz, Trident TVGA9000i on the 8-bit
+bus, EMS, PC DOS 7): `timedemo 0` at the largest view, with AdLib music and Sound Blaster
+effects.
+
+| build | what it draws | FPS on the NuXT |
+|---|---|---:|
+| The original game, and the port | the original picture | 2.00 |
+
+Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
+sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
+"Demo" sign, and with sound off, the game runs a few percent faster than in these runs.
+
+On the NuXT used here, Sound Blaster digitized sound (DMA) made noise and put wrong pixels into
+the status bar; another VGA game with Sound Blaster sound showed the same, and the fault was traced
+to that machine's DMA path, not to the game. With AdLib alone it plays clean.
+
+## What was done
+
+Each stage is one commit of this repository's history, built and checked on its own: its EXEs
+match the hashes in its HASHES file, both games' from the port on. Up to round 7 every frame of
+the demos is exactly the original's; the two stages after it trade picture for speed, the next
+one size, and the last adds Spear of Destiny's mission packs. The short codes (T06, R2, SP4, ...)
+name the techniques; the source's comments use them.
+
+1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
+
+## Building
+
+On Linux, with GNU make and the pinned toolchain: Open Watcom v2 (snapshot 2026-11-01-Build)
+and NASM 2.14.02. `tools/toolchain.sh DIR` downloads both, checks their sha256 and builds NASM:
+
+    eval "$(tools/toolchain.sh "$HOME/wolfv20-tools")"
+    make wolf check WATCOM=$WATCOM NASM=$NASM
+    make spear check WATCOM=$WATCOM NASM=$NASM SPEAR_EXE=/path/to/SPEAR.EXE
+
+build/WOLFV20.EXE and build/SPEARV20.EXE then match HASHES byte for byte; another compiler or
+NASM version builds a working game with other bytes.
+
+At this revision SPEARV20 still shows Spear of Destiny's signon picture, which is game data: the
+build cuts it out of your SPEAR.EXE (1.0, the FormGen release; checked by sha256), so CI builds
+WOLFV20.EXE only. Spear's palette is Wolfenstein's with two colours changed, which GAMEPAL.ASM
+makes from GAMEPAL.BIN.
+
+The CI workflow (.github/workflows/build.yml) does the same on every push and, for a tag `v*`,
+publishes a release with the EXEs and a zip of the EXEs, this README and the license.
+
+The EXEs of this revision, as built with the toolchain above:
+
+```
+42c613730c3116972afd81c7f1304b54b246a37887f25ef0d651de95df62a91c  WOLFV20.EXE
+b3eef0b78f356707d73d582047787699e79c48085eaddc51c322b709870b7ad6  SPEARV20.EXE
+```
+
+## Credits and license
+
+Wolfenstein 3D and Spear of Destiny are id Software's games. This is their source code, as id
+Software released it in 1995 under the Limited Use Software License in LICENSE, with the
+changes described above. The license does not cover the game data: you need your own copy of
+the games.
+
+Ideas came from James Howard's WolfensteinCGA, Frenkel Smeijers's Doom8088 and
+Wolf3D-Mac-for-DOS, Michael Abrash's Graphics Programming Black Book and Fabien Sanglard's
+Game Engine Black Book: Wolfenstein 3D. The gamesrc-ver-recreation project's rebuilt sources
+showed where Spear of Destiny 1.0 differs from id's source.

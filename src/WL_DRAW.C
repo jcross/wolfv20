@@ -1,8 +1,6 @@
 // WL_DRAW.C
-
 #include "WL_DEF.H"
-#include <DOS.H>
-#pragma hdrstop
+#include <dos.h>
 
 //#define DEBUGWALLS
 //#define DEBUGTICS
@@ -49,8 +47,13 @@ fixed	mindist		= MINDIST;
 // math tables
 //
 int			pixelangle[MAXVIEWWIDTH];
-long		far finetangent[FINEANGLES/4];
-fixed 		far sintable[ANGLES+ANGLES/4],far *costable = sintable+(ANGLES/4);
+// finetangent is defined in WL_DR_A.ASM, in a segment of its own: AsmRefresh indexes it from
+// offset 0, which Borland's placement of this far array guaranteed
+
+// One more entry than id declared: BuildTables also writes sintable[ANGLES+ANGLES/4] (i =
+// ANGLEQUAD), which in Borland's layout fell into the padding after this paragraph-aligned
+// array. Here it lands in the array instead of in whatever Watcom puts next.
+fixed 		far sintable[ANGLES+ANGLES/4+1],far *costable = sintable+(ANGLES/4);
 
 //
 // refresh variables
@@ -136,53 +139,59 @@ void AsmRefresh (void);			// in WL_DR_A.ASM
 ========================
 */
 
-#pragma warn -rvl			// I stick the return value in with ASMs
 
 fixed FixedByFrac (fixed a, fixed b)
 {
+	fixed	result;
+
+	_asm {
 //
 // setup
 //
-asm	mov	si,[WORD PTR b+2]	// sign of result = sign of fraction
+	mov	si,word ptr b+2		// sign of result = sign of fraction
 
-asm	mov	ax,[WORD PTR a]
-asm	mov	cx,[WORD PTR a+2]
+	mov	ax,word ptr a
+	mov	cx,word ptr a+2
 
-asm	or	cx,cx
-asm	jns	aok:				// negative?
-asm	neg	cx
-asm	neg	ax
-asm	sbb	cx,0
-asm	xor	si,0x8000			// toggle sign of result
+	or	cx,cx
+	jns	aok				// negative?
+	neg	cx
+	neg	ax
+	sbb	cx,0
+	xor	si,0x8000			// toggle sign of result
 aok:
 
 //
 // multiply  cx:ax by bx
 //
-asm	mov	bx,[WORD PTR b]
-asm	mul	bx					// fraction*fraction
-asm	mov	di,dx				// di is low word of result
-asm	mov	ax,cx				//
-asm	mul	bx					// units*fraction
-asm add	ax,di
-asm	adc	dx,0
+	mov	bx,word ptr b
+	mul	bx					// fraction*fraction
+	mov	di,dx				// di is low word of result
+	mov	ax,cx				//
+	mul	bx					// units*fraction
+	add	ax,di
+	adc	dx,0
 
 //
 // put result dx:ax in 2's complement
 //
-asm	test	si,0x8000		// is the result negative?
-asm	jz	ansok:
-asm	neg	dx
-asm	neg	ax
-asm	sbb	dx,0
+	test	si,0x8000		// is the result negative?
+	jz	ansok
+	neg	dx
+	neg	ax
+	sbb	dx,0
 
-ansok:;
-
+ansok:
+	mov	word ptr result,ax
+	mov	word ptr result+2,dx
+	}
+	return result;
 }
 
-#pragma warn +rvl
 
 //==========================================================================
+
+#define FBF(a,b)	FixedByFrac(a,b)
 
 /*
 ========================
@@ -222,8 +231,8 @@ void TransformActor (objtype *ob)
 //
 // calculate newx
 //
-	gxt = FixedByFrac(gx,viewcos);
-	gyt = FixedByFrac(gy,viewsin);
+	gxt = FBF(gx,viewcos);
+	gyt = FBF(gy,viewsin);
 	nx = gxt-gyt-ACTORSIZE;		// fudge the shape forward a bit, because
 								// the midpoint could put parts of the shape
 								// into an adjacent wall
@@ -231,8 +240,8 @@ void TransformActor (objtype *ob)
 //
 // calculate newy
 //
-	gxt = FixedByFrac(gx,viewsin);
-	gyt = FixedByFrac(gy,viewcos);
+	gxt = FBF(gx,viewsin);
+	gyt = FBF(gy,viewcos);
 	ny = gyt+gxt;
 
 //
@@ -252,11 +261,13 @@ void TransformActor (objtype *ob)
 //
 // calculate height (heightnumerator/(nx>>8))
 //
-	asm	mov	ax,[WORD PTR heightnumerator]
-	asm	mov	dx,[WORD PTR heightnumerator+2]
-	asm	idiv	[WORD PTR nx+1]			// nx>>8
-	asm	mov	[WORD PTR temp],ax
-	asm	mov	[WORD PTR temp+2],dx
+	_asm {
+	mov	ax,word ptr heightnumerator
+	mov	dx,word ptr heightnumerator+2
+	idiv	word ptr nx+1			// nx>>8
+	mov	word ptr temp,ax
+	mov	word ptr temp+2,dx
+	}
 
 	ob->viewheight = temp;
 }
@@ -299,15 +310,15 @@ boolean TransformTile (int tx, int ty, int *dispx, int *dispheight)
 //
 // calculate newx
 //
-	gxt = FixedByFrac(gx,viewcos);
-	gyt = FixedByFrac(gy,viewsin);
+	gxt = FBF(gx,viewcos);
+	gyt = FBF(gy,viewsin);
 	nx = gxt-gyt-0x2000;		// 0x2000 is size of object
 
 //
 // calculate newy
 //
-	gxt = FixedByFrac(gx,viewsin);
-	gyt = FixedByFrac(gy,viewcos);
+	gxt = FBF(gx,viewsin);
+	gyt = FBF(gy,viewcos);
 	ny = gyt+gxt;
 
 
@@ -325,11 +336,13 @@ boolean TransformTile (int tx, int ty, int *dispx, int *dispheight)
 //
 // calculate height (heightnumerator/(nx>>8))
 //
-	asm	mov	ax,[WORD PTR heightnumerator]
-	asm	mov	dx,[WORD PTR heightnumerator+2]
-	asm	idiv	[WORD PTR nx+1]			// nx>>8
-	asm	mov	[WORD PTR temp],ax
-	asm	mov	[WORD PTR temp+2],dx
+	_asm {
+	mov	ax,word ptr heightnumerator
+	mov	dx,word ptr heightnumerator+2
+	idiv	word ptr nx+1			// nx>>8
+	mov	word ptr temp,ax
+	mov	word ptr temp+2,dx
+	}
 
 	*dispheight = temp;
 
@@ -354,7 +367,6 @@ boolean TransformTile (int tx, int ty, int *dispx, int *dispheight)
 ====================
 */
 
-#pragma warn -rvl			// I stick the return value in with ASMs
 
 int	CalcHeight (void)
 {
@@ -377,10 +389,15 @@ int	CalcHeight (void)
 	if (nx<mindist)
 		nx=mindist;			// don't let divide overflow
 
-	asm	mov	ax,[WORD PTR heightnumerator]
-	asm	mov	dx,[WORD PTR heightnumerator+2]
-	asm	idiv	[WORD PTR nx+1]			// nx>>8
+	_asm {
+	mov	ax,word ptr heightnumerator
+	mov	dx,word ptr heightnumerator+2
+	idiv	word ptr nx+1			// nx>>8
+	mov	transheight,ax
+	}
+	return transheight;
 }
+
 
 
 //==========================================================================
@@ -397,71 +414,45 @@ long		postsource;
 unsigned	postx;
 unsigned	postwidth;
 
-void	near ScalePost (void)		// VGA version
-{
-	asm	mov	ax,SCREENSEG
-	asm	mov	es,ax
+/*
+=============================================================================
 
-	asm	mov	bx,[postx]
-	asm	shl	bx,1
-	asm	mov	bp,WORD PTR [wallheight+bx]		// fractional height (low 3 bits frac)
-	asm	and	bp,0xfff8				// bp = heightscaler*4
-	asm	shr	bp,1
-	asm	cmp	bp,[maxscaleshl2]
-	asm	jle	heightok
-	asm	mov	bp,[maxscaleshl2]
-heightok:
-	asm	add	bp,OFFSET fullscalefarcall
-	//
-	// scale a byte wide strip of wall
-	//
-	asm	mov	bx,[postx]
-	asm	mov	di,bx
-	asm	shr	di,2						// X in bytes
-	asm	add	di,[bufferofs]
+	T74: reduced horizontal detail
 
-	asm	and	bx,3
-	asm	shl	bx,3						// bx = pixel*8+pixwidth
-	asm	add	bx,[postwidth]
+	AsmRefresh traces every ray (spotvis), but calls the Hit* routines only
+	for one ray of each group of columns (WL_DR_A.ASM). A post is then
+	RAYSTEP columns per ray: a following ray on the same texture column
+	widens it by RAYSTEP (at most 8 pixels, the mask tables' limit).
 
-	asm	mov	al,BYTE PTR [mapmasks1-1+bx]	// -1 because no widths of 0
-	asm	mov	dx,SC_INDEX+1
-	asm	out	dx,al						// set bit mask register
-	asm	lds	si,DWORD PTR [postsource]
-	asm	call DWORD PTR [bp]				// scale the line of pixels
+	T74  RAYSTEP 4, a new post is 4 wide (pixels 4k..4k+3)
 
-	asm	mov	al,BYTE PTR [ss:mapmasks2-1+bx]   // -1 because no widths of 0
-	asm	or	al,al
-	asm	jz	nomore
-
-	//
-	// draw a second byte for vertical strips that cross two bytes
-	//
-	asm	inc	di
-	asm	out	dx,al						// set bit mask register
-	asm	call DWORD PTR [bp]				// scale the line of pixels
-
-	asm	mov	al,BYTE PTR [ss:mapmasks3-1+bx]	// -1 because no widths of 0
-	asm	or	al,al
-	asm	jz	nomore
-	//
-	// draw a third byte for vertical strips that cross three bytes
-	//
-	asm	inc	di
-	asm	out	dx,al						// set bit mask register
-	asm	call DWORD PTR [bp]				// scale the line of pixels
+=============================================================================
+*/
 
 
-nomore:
-	asm	mov	ax,ss
-	asm	mov	ds,ax
-}
+#define NEWPOSTW	1
+
+
+
+#define SAMEPOST(t)	((t) == (unsigned)postsource)
+#define WIDENPOST()	{ postwidth++; wallheight[pixx] = wallheight[pixx-1]; }
+
+
+/*
+	T42B: the texture column from the intercept's low word.
+	(x>>4)&0xfc0 keeps bits 10-15 of x, and the low 16 bits of a long difference are the
+	difference of the low words, so a 16-bit shift gives the same value. Watcom shifts a long
+	with a 4-pass sar/rcr/loop (37 bytes fetched); an unsigned takes one 186 "shr r,4".
+*/
+
+
+// ScalePost (VGA version) is in WL_DR_A.ASM: it uses BP as a general register
+
 
 void  FarScalePost (void)				// just so other files can call
 {
 	ScalePost ();
 }
-
 
 /*
 ====================
@@ -474,7 +465,7 @@ void  FarScalePost (void)				// just so other files can call
 ====================
 */
 
-void HitVertWall (void)
+void HITFN HitVertWall (void)
 {
 	int			wallpic;
 	unsigned	texture;
@@ -490,18 +481,17 @@ void HitVertWall (void)
 	if (lastside==1 && lastintercept == xtile && lasttilehit == tilehit)
 	{
 		// in the same wall type as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -516,7 +506,7 @@ void HitVertWall (void)
 
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		if (tilehit & 0x40)
 		{								// check for adjacent doors
@@ -530,7 +520,7 @@ void HitVertWall (void)
 			wallpic = vertwall[tilehit];
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(wallpic);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 
 	}
 }
@@ -547,7 +537,7 @@ void HitVertWall (void)
 ====================
 */
 
-void HitHorizWall (void)
+void HITFN HitHorizWall (void)
 {
 	int			wallpic;
 	unsigned	texture;
@@ -562,18 +552,17 @@ void HitHorizWall (void)
 	if (lastside==0 && lastintercept == ytile && lasttilehit == tilehit)
 	{
 		// in the same wall type as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -588,7 +577,7 @@ void HitHorizWall (void)
 
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		if (tilehit & 0x40)
 		{								// check for adjacent doors
@@ -602,7 +591,7 @@ void HitHorizWall (void)
 			wallpic = horizwall[tilehit];
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(wallpic);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 	}
 
 }
@@ -617,7 +606,7 @@ void HitHorizWall (void)
 ====================
 */
 
-void HitHorizDoor (void)
+void HITFN HitHorizDoor (void)
 {
 	unsigned	texture,doorpage,doornum;
 
@@ -629,18 +618,17 @@ void HitHorizDoor (void)
 	if (lasttilehit == tilehit)
 	{
 	// in the same door as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -652,7 +640,7 @@ void HitHorizDoor (void)
 		lastside = 2;
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		switch (doorobjlist[doornum].lock)
 		{
@@ -671,7 +659,7 @@ void HitHorizDoor (void)
 		}
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(doorpage);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 	}
 }
 
@@ -685,7 +673,7 @@ void HitHorizDoor (void)
 ====================
 */
 
-void HitVertDoor (void)
+void HITFN HitVertDoor (void)
 {
 	unsigned	texture,doorpage,doornum;
 
@@ -697,18 +685,17 @@ void HitVertDoor (void)
 	if (lasttilehit == tilehit)
 	{
 	// in the same door as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -720,7 +707,7 @@ void HitVertDoor (void)
 		lastside = 2;
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		switch (doorobjlist[doornum].lock)
 		{
@@ -739,7 +726,7 @@ void HitVertDoor (void)
 		}
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(doorpage+1);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 	}
 }
 
@@ -756,7 +743,7 @@ void HitVertDoor (void)
 ====================
 */
 
-void HitHorizPWall (void)
+void HITFN HitHorizPWall (void)
 {
 	int			wallpic;
 	unsigned	texture,offset;
@@ -776,18 +763,17 @@ void HitHorizPWall (void)
 	if (lasttilehit == tilehit)
 	{
 		// in the same wall type as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -799,12 +785,12 @@ void HitHorizPWall (void)
 
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		wallpic = horizwall[tilehit&63];
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(wallpic);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 	}
 
 }
@@ -820,7 +806,7 @@ void HitHorizPWall (void)
 ====================
 */
 
-void HitVertPWall (void)
+void HITFN HitVertPWall (void)
 {
 	int			wallpic;
 	unsigned	texture,offset;
@@ -840,18 +826,17 @@ void HitVertPWall (void)
 	if (lasttilehit == tilehit)
 	{
 		// in the same wall type as last time, so check for optimized draw
-		if (texture == (unsigned)postsource)
+		if (SAMEPOST(texture))
 		{
 		// wide scale
-			postwidth++;
-			wallheight[pixx] = wallheight[pixx-1];
+			WIDENPOST();
 			return;
 		}
 		else
 		{
 			ScalePost ();
-			(unsigned)postsource = texture;
-			postwidth = 1;
+			FP_OFF_W(postsource) = texture;
+			postwidth = NEWPOSTW;
 			postx = pixx;
 		}
 	}
@@ -863,16 +848,15 @@ void HitVertPWall (void)
 
 		lasttilehit = tilehit;
 		postx = pixx;
-		postwidth = 1;
+		postwidth = NEWPOSTW;
 
 		wallpic = vertwall[tilehit&63];
 
 		*( ((unsigned *)&postsource)+1) = (unsigned)PM_GetPage(wallpic);
-		(unsigned)postsource = texture;
+		FP_OFF_W(postsource) = texture;
 	}
 
 }
-
 //==========================================================================
 
 //==========================================================================
@@ -974,41 +958,44 @@ void VGAClearScreen (void)
   //
   // clear the screen
   //
-asm	mov	dx,SC_INDEX
-asm	mov	ax,SC_MAPMASK+15*256	// write through all planes
-asm	out	dx,ax
+	_asm {
+	mov	dx,SC_INDEX
+	mov	ax,SC_MAPMASK+15*256	// write through all planes
+	out	dx,ax
 
-asm	mov	dx,80
-asm	mov	ax,[viewwidth]
-asm	shr	ax,2
-asm	sub	dx,ax					// dx = 40-viewwidth/2
+	mov	dx,80
+	mov	ax,viewwidth
+	shr	ax,2
+	sub	dx,ax					// dx = 40-viewwidth/2
 
-asm	mov	bx,[viewwidth]
-asm	shr	bx,3					// bl = viewwidth/8
-asm	mov	bh,BYTE PTR [viewheight]
-asm	shr	bh,1					// half height
+	mov	bx,viewwidth
+	shr	bx,3					// bl = viewwidth/8
+	mov	bh,byte ptr viewheight
+	shr	bh,1					// half height
 
-asm	mov	es,[screenseg]
-asm	mov	di,[bufferofs]
-asm	mov	ax,[ceiling]
+	mov	es,screenseg
+	mov	di,bufferofs
+	mov	ax,ceiling
+	xor	ch,ch					// port: Borland's code relied on CH being 0 here
 
 toploop:
-asm	mov	cl,bl
-asm	rep	stosw
-asm	add	di,dx
-asm	dec	bh
-asm	jnz	toploop
+	mov	cl,bl
+	rep	stosw
+	add	di,dx
+	dec	bh
+	jnz	toploop
 
-asm	mov	bh,BYTE PTR [viewheight]
-asm	shr	bh,1					// half height
-asm	mov	ax,0x1919
+	mov	bh,byte ptr viewheight
+	shr	bh,1					// half height
+	mov	ax,0x1919
 
 bottomloop:
-asm	mov	cl,bl
-asm	rep	stosw
-asm	add	di,dx
-asm	dec	bh
-asm	jnz	bottomloop
+	mov	cl,bl
+	rep	stosw
+	add	di,dx
+	dec	bh
+	jnz	bottomloop
+	}
 }
 
 //==========================================================================
@@ -1060,6 +1047,8 @@ int	CalcRotate (objtype *ob)
 
 #define MAXVISABLE	50
 
+#define SPOTSET(b)	(b)
+
 typedef struct
 {
 	int	viewx,
@@ -1090,7 +1079,7 @@ void DrawScaleds (void)
 		if ((visptr->shapenum = statptr->shapenum) == -1)
 			continue;						// object has been deleted
 
-		if (!*statptr->visspot)
+		if (!SPOTSET(*statptr->visspot))
 			continue;						// not visable
 
 		if (TransformTile (statptr->tilex,statptr->tiley
@@ -1287,6 +1276,7 @@ void	FixOfs (void)
 //==========================================================================
 
 
+
 /*
 ====================
 =
@@ -1325,6 +1315,10 @@ void WallRefresh (void)
 
 //==========================================================================
 
+
+//==========================================================================
+
+
 /*
 ========================
 =
@@ -1337,20 +1331,24 @@ void	ThreeDRefresh (void)
 {
 	int tracedir;
 
+
 // this wouldn't need to be done except for my debugger/video wierdness
 	outportb (SC_INDEX,SC_MAPMASK);
 
 //
 // clear out the traced array
 //
-asm	mov	ax,ds
-asm	mov	es,ax
-asm	mov	di,OFFSET spotvis
-asm	xor	ax,ax
-asm	mov	cx,2048							// 64*64 / 2
-asm	rep stosw
+	_asm {
+	mov	ax,ds
+	mov	es,ax
+	mov	di,offset spotvis
+	xor	ax,ax
+	mov	cx,2048							// 64*64 / 2
+	rep stosw
+	}
 
 	bufferofs += screenofs;
+
 
 //
 // follow the walls from there to the right, drawwing as we go
@@ -1365,6 +1363,7 @@ asm	rep stosw
 	DrawScaleds();			// draw scaled stuff
 	DrawPlayerWeapon ();	// draw player's hands
 
+
 //
 // show screen and time last cycle
 //
@@ -1373,22 +1372,24 @@ asm	rep stosw
 		FizzleFade(bufferofs,displayofs+screenofs,viewwidth,viewheight,20,false);
 		fizzlein = false;
 
-		lasttimecount = TimeCount = 0;		// don't make a big tic count
+		TimeCount = 0; lasttimecount = 0;	// don't make a big tic count (not chained: volatile)
 
 	}
 
 	bufferofs -= screenofs;
 	displayofs = bufferofs;
 
-	asm	cli
-	asm	mov	cx,[displayofs]
-	asm	mov	dx,3d4h		// CRTC address register
-	asm	mov	al,0ch		// start address high register
-	asm	out	dx,al
-	asm	inc	dx
-	asm	mov	al,ch
-	asm	out	dx,al   	// set the high byte
-	asm	sti
+	_asm {
+	cli
+	mov	cx,displayofs
+	mov	dx,3d4h		// CRTC address register
+	mov	al,0ch		// start address high register
+	out	dx,al
+	inc	dx
+	mov	al,ch
+	out	dx,al   	// set the high byte
+	sti
+	}
 
 	bufferofs += SCREENSIZE;
 	if (bufferofs > PAGE3START)
@@ -1400,4 +1401,3 @@ asm	rep stosw
 
 
 //===========================================================================
-

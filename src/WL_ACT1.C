@@ -1,7 +1,6 @@
 // WL_ACT1.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 /*
 =============================================================================
@@ -146,7 +145,7 @@ void SpawnStatic (int tilex, int tiley, int type)
 	switch (statinfo[type].type)
 	{
 	case block:
-		(unsigned)actorat[tilex][tiley] = 1;		// consider it a blocking tile
+		actorat[tilex][tiley] = (objtype *)(1);		// consider it a blocking tile
 	case dressing:
 		laststatobj->flags = 0;
 		break;
@@ -362,14 +361,14 @@ void SpawnDoor (int tilex, int tiley, boolean vertical, int lock)
 	lastdoorobj->lock = lock;
 	lastdoorobj->action = dr_closed;
 
-	(unsigned)actorat[tilex][tiley] = doornum | 0x80;	// consider it a solid wall
+	actorat[tilex][tiley] = (objtype *)(doornum | 0x80);	// consider it a solid wall
 
 //
 // make the door tile a special tile, and mark the adjacent tiles
 // for door sides
 //
 	tilemap[tilex][tiley] = doornum | 0x80;
-	map = mapsegs[0] + farmapylookup[tiley]+tilex;
+	map = MAPSEG(0) + farmapylookup[tiley]+tilex;
 	if (vertical)
 	{
 		*map = *(map-1);                        // set area number
@@ -468,7 +467,7 @@ void CloseDoor (int door)
 //
 // play door sound if in a connected area
 //
-	area = *(mapsegs[0] + farmapylookup[doorobjlist[door].tiley]
+	area = *(MAPSEG(0) + farmapylookup[doorobjlist[door].tiley]
 			+doorobjlist[door].tilex)-AREATILE;
 	if (areabyplayer[area])
 	{
@@ -479,8 +478,7 @@ void CloseDoor (int door)
 //
 // make the door space solid
 //
-	(unsigned)actorat[tilex][tiley]
-		= door | 0x80;
+	actorat[tilex][tiley] = (objtype *)(door | 0x80);
 }
 
 
@@ -563,7 +561,7 @@ void DoorOpening (int door)
 	//
 	// door is just starting to open, so connect the areas
 	//
-		map = mapsegs[0] + farmapylookup[doorobjlist[door].tiley]
+		map = MAPSEG(0) + farmapylookup[doorobjlist[door].tiley]
 			+doorobjlist[door].tilex;
 
 		if (doorobjlist[door].vertical)
@@ -646,7 +644,7 @@ void DoorClosing (int door)
 
 		doorobjlist[door].action = dr_closed;
 
-		map = mapsegs[0] + farmapylookup[doorobjlist[door].tiley]
+		map = MAPSEG(0) + farmapylookup[doorobjlist[door].tiley]
 			+doorobjlist[door].tilex;
 
 		if (doorobjlist[door].vertical)
@@ -682,6 +680,7 @@ void DoorClosing (int door)
 =
 =====================
 */
+
 
 void MoveDoors (void)
 {
@@ -749,8 +748,8 @@ void PushWall (int checkx, int checky, int dir)
 			SD_PlaySound (NOWAYSND);
 			return;
 		}
-		(unsigned)actorat[checkx][checky-1] =
 		tilemap[checkx][checky-1] = oldtile;
+		actorat[checkx][checky-1] = (objtype *)oldtile;
 		break;
 
 	case di_east:
@@ -759,8 +758,8 @@ void PushWall (int checkx, int checky, int dir)
 			SD_PlaySound (NOWAYSND);
 			return;
 		}
-		(unsigned)actorat[checkx+1][checky] =
 		tilemap[checkx+1][checky] = oldtile;
+		actorat[checkx+1][checky] = (objtype *)oldtile;
 		break;
 
 	case di_south:
@@ -769,8 +768,8 @@ void PushWall (int checkx, int checky, int dir)
 			SD_PlaySound (NOWAYSND);
 			return;
 		}
-		(unsigned)actorat[checkx][checky+1] =
 		tilemap[checkx][checky+1] = oldtile;
+		actorat[checkx][checky+1] = (objtype *)oldtile;
 		break;
 
 	case di_west:
@@ -779,8 +778,8 @@ void PushWall (int checkx, int checky, int dir)
 			SD_PlaySound (NOWAYSND);
 			return;
 		}
-		(unsigned)actorat[checkx-1][checky] =
 		tilemap[checkx-1][checky] = oldtile;
+		actorat[checkx-1][checky] = (objtype *)oldtile;
 		break;
 	}
 
@@ -791,7 +790,7 @@ void PushWall (int checkx, int checky, int dir)
 	pwallstate = 1;
 	pwallpos = 0;
 	tilemap[pwallx][pwally] |= 0xc0;
-	*(mapsegs[1]+farmapylookup[pwally]+pwallx) = 0;	// remove P tile info
+	*(MAPSEG(1)+farmapylookup[pwally]+pwallx) = 0;	// remove P tile info
 
 	SD_PlaySound (PUSHWALLSND);
 }
@@ -826,8 +825,8 @@ void MovePWalls (void)
 		// the tile can now be walked into
 		//
 		tilemap[pwallx][pwally] = 0;
-		(unsigned)actorat[pwallx][pwally] = 0;
-		*(mapsegs[0]+farmapylookup[pwally]+pwallx) = player->areanumber+AREATILE;
+		actorat[pwallx][pwally] = (objtype *)(0);
+		*(MAPSEG(0)+farmapylookup[pwally]+pwallx) = player->areanumber+AREATILE;
 
 		//
 		// see if it should be pushed farther
@@ -851,8 +850,8 @@ void MovePWalls (void)
 					pwallstate = 0;
 					return;
 				}
-				(unsigned)actorat[pwallx][pwally-1] =
 				tilemap[pwallx][pwally-1] = oldtile;
+				actorat[pwallx][pwally-1] = (objtype *)oldtile;
 				break;
 
 			case di_east:
@@ -862,8 +861,8 @@ void MovePWalls (void)
 					pwallstate = 0;
 					return;
 				}
-				(unsigned)actorat[pwallx+1][pwally] =
 				tilemap[pwallx+1][pwally] = oldtile;
+				actorat[pwallx+1][pwally] = (objtype *)oldtile;
 				break;
 
 			case di_south:
@@ -873,8 +872,8 @@ void MovePWalls (void)
 					pwallstate = 0;
 					return;
 				}
-				(unsigned)actorat[pwallx][pwally+1] =
 				tilemap[pwallx][pwally+1] = oldtile;
+				actorat[pwallx][pwally+1] = (objtype *)oldtile;
 				break;
 
 			case di_west:
@@ -884,8 +883,8 @@ void MovePWalls (void)
 					pwallstate = 0;
 					return;
 				}
-				(unsigned)actorat[pwallx-1][pwally] =
 				tilemap[pwallx-1][pwally] = oldtile;
+				actorat[pwallx-1][pwally] = (objtype *)oldtile;
 				break;
 			}
 

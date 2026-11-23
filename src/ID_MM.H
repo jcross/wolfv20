@@ -9,7 +9,11 @@
 
 #define	BUFFERSIZE		0x1000		// miscelanious, allways available buffer
 
+#ifdef SPEAR10
+#define MAXBLOCKS		600			// Spear v1.0 (FormGen), as all builds before late 1992 (gamesrc-ver-recreation)
+#else
 #define MAXBLOCKS		700
+#endif
 
 
 //--------
@@ -27,8 +31,6 @@
 //--------
 
 #define	XMS_INT			0x2f
-#define	XMS_CALL(v)		_AH = (v);\
-						asm call [DWORD PTR XMSDriver]
 
 #define	XMS_VERSION		0x00
 
@@ -55,7 +57,11 @@
 
 //==========================================================================
 
-typedef void _seg * memptr;
+// Borland's "void _seg *": a paragraph number, the block starts at offset 0. The memory manager
+// moves blocks and rewrites the owner's memptr, so it must stay a plain segment value.
+// MEMPTR(m) is the far pointer it stands for (Borland converted _seg pointers implicitly).
+typedef unsigned memptr;
+#define MEMPTR(m)		((void __far *)MK_FP((m),0))
 
 typedef struct
 {
@@ -92,5 +98,6 @@ long MM_TotalFree (void);
 void MM_BombOnError (boolean bomb);
 
 void MML_UseSpace (unsigned segstart, unsigned seglength);
+
 
 #endif

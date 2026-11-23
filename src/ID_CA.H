@@ -20,13 +20,13 @@ typedef	struct
 
 extern	char		audioname[13];
 
-extern	byte 		_seg	*tinf;
+extern	memptr		tinf;				// byte _seg *
 extern	int			mapon;
 
-extern	unsigned	_seg	*mapsegs[MAPPLANES];
-extern	maptype		_seg	*mapheaderseg[NUMMAPS];
-extern	byte		_seg	*audiosegs[NUMSNDCHUNKS];
-extern	void		_seg	*grsegs[NUMCHUNKS];
+extern	memptr		mapsegs[MAPPLANES];	// unsigned _seg *
+extern	memptr		mapheaderseg[NUMMAPS];	// maptype _seg *
+extern	memptr		audiosegs[NUMSNDCHUNKS];	// byte _seg *
+extern	memptr		grsegs[NUMCHUNKS];
 
 extern	byte		far	grneeded[NUMCHUNKS];
 extern	byte		ca_levelbit,ca_levelnum;
@@ -44,8 +44,8 @@ extern	char		extension[5],
 			aheadname[10],
 			afilename[10];
 
-extern long		_seg *grstarts;	// array of offsets in egagraph, -1 for sparse
-extern long		_seg *audiostarts;	// array of offsets in audio / audiot
+extern memptr		grstarts;	// long _seg *: array of offsets in egagraph, -1 for sparse
+extern memptr		audiostarts;	// long _seg *: array of offsets in audio / audiot
 //
 // hooks for custom cache dialogs
 //
@@ -70,10 +70,10 @@ boolean CA_ReadFile (char *filename, memptr *ptr);
 boolean CA_LoadFile (char *filename, memptr *ptr);
 boolean CA_WriteFile (char *filename, void far *ptr, long length);
 
-long CA_RLEWCompress (unsigned huge *source, long length, unsigned huge *dest,
+long CA_RLEWCompress (unsigned __huge *source, long length, unsigned __huge *dest,
   unsigned rlewtag);
 
-void CA_RLEWexpand (unsigned huge *source, unsigned huge *dest,long length,
+void CA_RLEWexpand (unsigned __huge *source, unsigned __huge *dest,long length,
   unsigned rlewtag);
 
 void CA_Startup (void);

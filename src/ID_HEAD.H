@@ -12,11 +12,12 @@
 #define GRMODE	VGAGR
 
 #include "VERSION.H"
+#include "ID_PORT.H"
 
 typedef	enum	{false,true}	boolean;
-typedef	unsigned	char		byte;
-typedef	unsigned	int			word;
-typedef	unsigned	long		longword;
+typedef	uint8_t			byte;
+typedef	unsigned int		word;		// 16 bits; not uint16_t (unsigned short), a different type
+typedef	uint32_t		longword;
 typedef	byte *					Ptr;
 
 typedef	struct

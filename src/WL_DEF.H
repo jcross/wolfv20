@@ -4,8 +4,7 @@
 #define DAY		30
 
 #include "ID_HEADS.H"
-#include <MATH.H>
-#include <VALUES.H>
+#include <math.h>
 
 #include "WL_MENU.H"
 
@@ -28,11 +27,37 @@
 */
 
 
-#define COLORBORDER(color)		asm{mov	dx,STATUS_REGISTER_1;in al,dx;\
-	mov dx,ATR_INDEX;mov al,ATR_OVERSCAN;out dx,al;mov al,color;out	dx,al;\
-	mov	al,32;out dx,al};
+#define COLORBORDER(color)		{inp(STATUS_REGISTER_1);\
+	outp(ATR_INDEX,ATR_OVERSCAN);outp(ATR_INDEX,(color));\
+	outp(ATR_INDEX,32);};
 
-#define MAPSPOT(x,y,plane)		(*(mapsegs[plane]+farmapylookup[y]+x))
+// The far pointer that Borland's "unsigned _seg *mapsegs[plane]" stood for
+#define MAPSEG(plane)			((unsigned __far *)MEMPTR(mapsegs[plane]))
+#define MAPSPOT(x,y,plane)		(*(MAPSEG(plane)+farmapylookup[y]+x))
+
+#ifndef M_PI
+#define M_PI	3.14159265358979323846	// as Borland's math.h
+#endif
+
+// INT 33h. Borland wrote "_CX = cx; _DX = dx; Mouse(fn)" (Mouse(x) was "_AX = x,
+// geninterrupt(MouseInt)") and read the results back from _BX, _CX, _DX: they are in MouseRegs.
+extern	union REGS	MouseRegs;
+
+//
+// timedemo: "WOLF3D timedemo [K]" plays DEMO0..3 (or DEMO K) without waiting for the next tic,
+// then exits to DOS with one line per demo. timedemoresults[] keeps the numbers (its
+// address is in the map file); done is set once a demo has finished.
+//
+typedef struct
+{
+	unsigned long	frames,tics;
+	int				done;
+} timedemo_t;
+
+extern	boolean			timedemo;
+extern	unsigned long	timedemoframes,timedemotics;
+extern	timedemo_t		timedemoresults[4];
+void	WL_Mouse (int fn, int cx, int dx);
 
 #define SIGN(x) 	((x)>0?1:-1)
 #define ABS(x) 		((int)(x)>0?(x):-(x))
@@ -604,7 +629,7 @@ typedef struct	statestruct
 	boolean	rotate;
 	int		shapenum;			// a shapenum of -1 means get from ob->temp1
 	int		tictime;
-	void	(*think) (),(*action) ();
+	void	(*think) (struct objstruct *ob),(*action) (struct objstruct *ob);
 	struct	statestruct	*next;
 } statetype;
 
@@ -732,6 +757,16 @@ typedef	struct
 	long		killx,killy;
 	boolean		victoryflag;		// set during victory animations
 } gametype;
+
+// Open Watcom port: the struct layouts of the Borland build (-a word alignment, int enums), as
+// in the original WOLF3D.MAP (objlist 150 x 60 bytes, doorobjlist 64 x 10, statobjlist 400 x 8,
+// gamestate 66). Save games and the asm depend on them. A wrong size fails to compile here.
+#define PORT_ASSERT(name,cond)	typedef char port_assert_##name[(cond) ? 1 : -1]
+PORT_ASSERT(objtype,sizeof(objtype) == 60);
+PORT_ASSERT(doorobj_t,sizeof(doorobj_t) == 10);
+PORT_ASSERT(statobj_t,sizeof(statobj_t) == 8);
+PORT_ASSERT(gametype,sizeof(gametype) == 66);
+PORT_ASSERT(statetype,sizeof(statetype) == 16);
 
 
 typedef	enum	{
@@ -863,6 +898,10 @@ void UpdateSoundLoc(void);
 
 #ifdef SPEAR
 extern	long		funnyticount;		// FOR FUNNY BJ FACE
+void	StatusDrawPic (unsigned x, unsigned y, unsigned picnum);	// port: WL_AGENT.C, called by PlayLoop
+#ifndef SPEARDEMO
+void	CopyProtection (void);			// port: WL_INTER.C, called by DemoLoop
+#endif
 #endif
 
 extern	exit_t		playstate;
@@ -1016,6 +1055,16 @@ void	CalcTics (void);
 void	FixOfs (void);
 void	ThreeDRefresh (void);
 void  FarScalePost (void);
+void  __cdecl ScalePost (void);		// WL_DR_A.ASM
+void  __cdecl AsmRefresh (void);	// WL_DR_A.ASM
+// called from AsmRefresh
+#define HITFN	__cdecl
+void  HITFN HitVertWall (void);
+void  HITFN HitHorizWall (void);
+void  HITFN HitHorizDoor (void);
+void  HITFN HitVertDoor (void);
+void  HITFN HitHorizPWall (void);
+void  HITFN HitVertPWall (void);
 
 /*
 =============================================================================
@@ -1077,7 +1126,7 @@ typedef struct
 }	t_compshape;
 
 
-extern	t_compscale _seg *scaledirectory[MAXSCALEHEIGHT+1];
+extern	memptr			scaledirectory[MAXSCALEHEIGHT+1];	// t_compscale _seg *
 extern	long			fullscalefarcall[MAXSCALEHEIGHT+1];
 
 extern	byte		bitmasks1[8][8];
@@ -1094,6 +1143,7 @@ extern	boolean	insetupscaling;
 
 void SetupScaling (int maxscaleheight);
 void ScaleShape (int xcenter, int shapenum, unsigned height);
+void __cdecl ScaleLine (void);		// WL_SC_A.ASM
 void SimpleScaleShape (int xcenter, int shapenum, unsigned height);
 
 /*
@@ -1261,6 +1311,8 @@ void SpawnGift (int tilex, int tiley);
 void SpawnFat (int tilex, int tiley);
 void SpawnFakeHitler (int tilex, int tiley);
 void SpawnHitler (int tilex, int tiley);
+void SpawnBJVictory (void);
+void A_DeathScream (objtype *ob);
 
 /*
 =============================================================================

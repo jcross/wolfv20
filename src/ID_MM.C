@@ -25,10 +25,6 @@ EMS / XMS unmanaged routines
 */
 
 #include "ID_HEADS.H"
-#pragma hdrstop
-
-#pragma warn -pro
-#pragma warn -use
 
 /*
 =============================================================================
@@ -54,12 +50,12 @@ typedef struct mmblockstruct
 } mmblocktype;
 
 
-//#define GETNEWBLOCK {if(!(mmnew=mmfree))Quit("MM_GETNEWBLOCK: No free blocks!")\
+//#define GETNEWBLOCK {if(!(mmnew=mmfree))Quit("MM_GETNEWBLOCK: No free blocks!")
 //	;mmfree=mmfree->next;}
 
 #define GETNEWBLOCK {if(!mmfree)MML_ClearBlock();mmnew=mmfree;mmfree=mmfree->next;}
 
-#define FREEBLOCK(x) {*x->useptr=NULL;x->next=mmfree;mmfree=x;}
+#define FREEBLOCK(x) {*x->useptr=0;x->next=mmfree;mmfree=x;}
 
 /*
 =============================================================================
@@ -128,18 +124,17 @@ void 		MML_ClearBlock (void);
 
 boolean MML_CheckForXMS (void)
 {
+	unsigned char	status;
+
 	numUMBs = 0;
 
-asm {
+	_asm {
 	mov	ax,0x4300
 	int	0x2f				// query status of installed diver
-	cmp	al,0x80
-	je	good
+	mov	status,al
 	}
 
-	return false;
-good:
-	return true;
+	return status == 0x80;
 }
 
 
@@ -156,44 +151,45 @@ good:
 void MML_SetupXMS (void)
 {
 	unsigned	base,size;
+	int			got;
 
-asm	{
+	_asm {
 	mov	ax,0x4310
 	int	0x2f
-	mov	[WORD PTR XMSaddr],bx
-	mov	[WORD PTR XMSaddr+2],es		// function pointer to XMS driver
+	mov	word ptr XMSaddr,bx
+	mov	word ptr XMSaddr+2,es		// function pointer to XMS driver
 	}
 
 getmemory:
-asm	{
+	_asm {
+	mov	got,0
 	mov	ah,XMS_ALLOCUMB
 	mov	dx,0xffff					// try for largest block possible
-	call	[DWORD PTR XMSaddr]
+	call	dword ptr XMSaddr
 	or	ax,ax
 	jnz	gotone
 
 	cmp	bl,0xb0						// error: smaller UMB is available
-	jne	done;
+	jne	done
 
 	mov	ah,XMS_ALLOCUMB
-	call	[DWORD PTR XMSaddr]		// DX holds largest available UMB
+	call	dword ptr XMSaddr		// DX holds largest available UMB
 	or	ax,ax
 	jz	done						// another error...
-	}
-
 gotone:
-asm	{
-	mov	[base],bx
-	mov	[size],dx
+	mov	got,1
+	mov	base,bx
+	mov	size,dx
+done:
 	}
+	if (!got)
+		return;
 	MML_UseSpace (base,size);
 	mminfo.XMSmem += size*16;
 	UMBbase[numUMBs] = base;
 	numUMBs++;
 	if (numUMBs < MAXUMBS)
 		goto getmemory;
-
-done:;
 }
 
 
@@ -214,9 +210,11 @@ void MML_ShutdownXMS (void)
 	{
 		base = UMBbase[i];
 
-asm	mov	ah,XMS_FREEUMB
-asm	mov	dx,[base]
-asm	call	[DWORD PTR XMSaddr]
+		_asm {
+		mov	ah,XMS_FREEUMB
+		mov	dx,base
+		call	dword ptr XMSaddr
+		}
 	}
 }
 
@@ -367,21 +365,48 @@ void MM_Startup (void)
 //
 // get all available near conventional memory segments
 //
-	length=coreleft();
+// Borland's C0 had already grown DGROUP to 64K and coreleft() measured the free near heap.
+// Watcom's cstart ends DGROUP at the stack top, so grow the near heap to 64K first, then take
+// its largest free block.
+//
+	_nheapgrow ();
+	length=_memmax();
 	start = (void far *)(nearheap = malloc(length));
 
-	length -= 16-(FP_OFF(start)&15);
-	length -= SAVENEARHEAP;
-	seglength = length / 16;			// now in paragraphs
-	segstart = FP_SEG(start)+(FP_OFF(start)+15)/16;
-	MML_UseSpace (segstart,seglength);
-	mminfo.nearheap = length;
+	// Watcom's start-up copies the DOS environment into DGROUP, so a large environment can
+	// leave less than SAVENEARHEAP here. Then use no near heap at all: subtracting would wrap
+	// the unsigned length and hand MML_UseSpace a garbage block (the NuXT, 2026-11-24).
+	if (length >= (unsigned long)(16-(FP_OFF(start)&15)) + SAVENEARHEAP + 16)
+	{
+		length -= 16-(FP_OFF(start)&15);
+		length -= SAVENEARHEAP;
+		seglength = length / 16;			// now in paragraphs
+		segstart = FP_SEG(start)+(FP_OFF(start)+15)/16;
+		MML_UseSpace (segstart,seglength);
+		mminfo.nearheap = length;
+	}
+	else
+	{
+		free (nearheap);
+		nearheap = NULL;
+		mminfo.nearheap = 0;
+	}
 
 //
 // get all available far conventional memory segments
 //
-	length=farcoreleft();
-	start = farheap = farmalloc(length);
+// Borland: farmalloc(farcoreleft()), all the conventional memory above the program.
+// Watcom's cstart has given that back to DOS, so allocate DOS's largest free block.
+//
+	{
+		unsigned	paras,seg;
+
+		_dos_allocmem (0xffff,&paras);		// fails, and returns the largest block's size
+		if (_dos_allocmem (paras,&seg))
+			Quit ("MM_Startup: Can't allocate the far heap!");
+		length = (unsigned long)paras*16;
+		start = farheap = MK_FP(seg,0);
+	}
 	length -= 16-(FP_OFF(start)&15);
 	length -= SAVEFARHEAP;
 	seglength = length / 16;			// now in paragraphs
@@ -415,7 +440,7 @@ void MM_Shutdown (void)
   if (!mmstarted)
 	return;
 
-  farfree (farheap);
+  _dos_freemem (FP_SEG(farheap));
   free (nearheap);
 //  MML_ShutdownXMS ();
 }
@@ -556,7 +581,7 @@ mmblocktype	far *savedmmnew;
 ====================
 */
 
-void MM_FreePtr (memptr *baseptr)
+void (MM_FreePtr) (memptr *baseptr)
 {
 	mmblocktype far *scan,far *last;
 
@@ -591,7 +616,7 @@ void MM_FreePtr (memptr *baseptr)
 =====================
 */
 
-void MM_SetPurge (memptr *baseptr, int purge)
+void (MM_SetPurge) (memptr *baseptr, int purge)
 {
 	mmblocktype far *start;
 
@@ -627,7 +652,7 @@ void MM_SetPurge (memptr *baseptr, int purge)
 =====================
 */
 
-void MM_SetLock (memptr *baseptr, boolean locked)
+void (MM_SetLock) (memptr *baseptr, boolean locked)
 {
 	mmblocktype far *start;
 
@@ -684,7 +709,7 @@ void MM_SortMem (void)
 			playing += STARTADLIBSOUNDS;
 			break;
 		}
-		MM_SetLock(&(memptr)audiosegs[playing],true);
+		MM_SetLock(&audiosegs[playing],true);
 	}
 
 
@@ -755,7 +780,7 @@ void MM_SortMem (void)
 		aftersort();
 
 	if (playing)
-		MM_SetLock(&(memptr)audiosegs[playing],false);
+		MM_SetLock(&audiosegs[playing],false);
 }
 
 
@@ -818,7 +843,6 @@ void MM_ShowMemory (void)
 =
 =====================
 */
-
 void MM_DumpData (void)
 {
 	mmblocktype far *scan,far *best;
@@ -872,7 +896,6 @@ void MM_DumpData (void)
 	fclose (dumpfile);
 	Quit ("MMDUMP.TXT created.");
 }
-
 //==========================================================================
 
 
@@ -949,5 +972,3 @@ void MM_BombOnError (boolean bomb)
 {
 	bombonerror = bomb;
 }
-
-

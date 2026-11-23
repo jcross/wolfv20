@@ -1,20 +1,26 @@
 ; ID_VL.ASM
+;
+; NASM version of id's TASM (IDEAL, MODEL MEDIUM,C; VL_VideoID in MASM mode) source: the same
+; instructions, in the same order. C prototypes (ID_VL.H), all __cdecl and far:
+;	void VL_WaitVBL (int num), void VL_SetCRTC (int crtc), void VL_SetScreen (int crtc, int pel),
+;	void VL_ScreenToScreen (unsigned source, unsigned dest, int wide, int height),
+;	int VL_VideoID (void)
 
-	IDEAL
-	MODEL	MEDIUM,C
+	cpu	186
 
-	INCLUDE	'ID_VL.EQU'
+	%include "ID_VL.EQU"
 
-SCREENSEG	=	0a000h
+SCREENSEG	equ	0a000h
 
-	DATASEG
+segment _DATA public class=DATA align=2
+group DGROUP _DATA
 
-	EXTRN	TimeCount:WORD		; incremented every 70th of a second
-	EXTRN	linewidth:WORD
+	extern	_TimeCount		;WORD	; incremented every 70th of a second
+	extern	_linewidth		;WORD
 
-starttime	dw	?
+starttime	dw	0
 
-	CODESEG
+segment ID_VL_A_TEXT public class=CODE align=1
 
 ;===========================================================================
 
@@ -27,9 +33,12 @@ starttime	dw	?
 ;
 ;==============
 
-PROC	VL_WaitVBL  num:WORD
-PUBLIC	VL_WaitVBL
-@@wait:
+global	_VL_WaitVBL
+_VL_WaitVBL:					; PROC VL_WaitVBL num:WORD
+	push	bp
+	mov	bp,sp
+%define num	bp+6
+.wait:
 
 	mov	dx,STATUS_REGISTER_1
 
@@ -38,22 +47,22 @@ PUBLIC	VL_WaitVBL
 ; wait for a display signal to make sure the raster isn't in the middle
 ; of a sync
 ;
-@@waitnosync:
+.waitnosync:
 	in	al,dx
 	test	al,8
-	jnz	@@waitnosync
+	jnz	.waitnosync
 
 
-@@waitsync:
+.waitsync:
 	in	al,dx
 	test	al,8
-	jz	@@waitsync
+	jz	.waitsync
 
-	loop	@@waitnosync
+	loop	.waitnosync
 
-	ret
-
-ENDP
+	pop	bp
+	retf
+%undef num
 
 
 ;===========================================================================
@@ -64,8 +73,11 @@ ENDP
 ;
 ;==============
 
-PROC	VL_SetCRTC  crtc:WORD
-PUBLIC	VL_SetCRTC
+global	_VL_SetCRTC
+_VL_SetCRTC:					; PROC VL_SetCRTC crtc:WORD
+	push	bp
+	mov	bp,sp
+%define crtc	bp+6
 
 ;
 ; wait for a display signal to make sure the raster isn't in the middle
@@ -75,10 +87,10 @@ PUBLIC	VL_SetCRTC
 
 	mov	dx,STATUS_REGISTER_1
 
-@@waitdisplay:
+.waitdisplay:
 	in	al,dx
 	test	al,1	;1 = display is disabled (HBL / VBL)
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 
 
 ;
@@ -104,9 +116,9 @@ PUBLIC	VL_SetCRTC
 
 	sti
 
-	ret
-
-ENDP
+	pop	bp
+	retf
+%undef crtc
 
 
 
@@ -118,11 +130,15 @@ ENDP
 ;
 ;==============
 
-PROC	VL_SetScreen  crtc:WORD, pel:WORD
-PUBLIC	VL_SetScreen
+global	_VL_SetScreen
+_VL_SetScreen:					; PROC VL_SetScreen crtc:WORD, pel:WORD
+	push	bp
+	mov	bp,sp
+%define crtc	bp+6
+%define pel		bp+8
 
 
-	mov	cx,[timecount]		; if timecount goes up by two, the retrace
+	mov	cx,[_TimeCount]		; if timecount goes up by two, the retrace
 	add	cx,2				; period was missed (an interrupt covered it)
 
 	mov	dx,STATUS_REGISTER_1
@@ -131,19 +147,19 @@ PUBLIC	VL_SetScreen
 ; wait for a display signal to make sure the raster isn't in the middle
 ; of a sync
 ;
-@@waitdisplay:
+.waitdisplay:
 	in	al,dx
 	test	al,1	;1 = display is disabled (HBL / VBL)
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 
 
-@@loop:
+.loop:
 	sti
-	jmp	$+2
+	jmp	short $+2
 	cli
 
-	cmp	[timecount],cx		; will only happen if an interrupt is
-	jae	@@setcrtc			; straddling the entire retrace period
+	cmp	[_TimeCount],cx		; will only happen if an interrupt is
+	jae	.setcrtc			; straddling the entire retrace period
 
 ;
 ; when several succesive display not enableds occur,
@@ -152,36 +168,36 @@ PUBLIC	VL_SetScreen
 
 	in	al,dx
 	test	al,8
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 	test	al,1
-	jz	@@loop
+	jz	.loop
 
 	in	al,dx
 	test	al,8
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 	test	al,1
-	jz	@@loop
+	jz	.loop
 
 	in	al,dx
 	test	al,8
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 	test	al,1
-	jz	@@loop
+	jz	.loop
 
 	in	al,dx
 	test	al,8
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 	test	al,1
-	jz	@@loop
+	jz	.loop
 
 	in	al,dx
 	test	al,8
-	jnz	@@waitdisplay
+	jnz	.waitdisplay
 	test	al,1
-	jz	@@loop
+	jz	.loop
 
 
-@@setcrtc:
+.setcrtc:
 
 
 ;
@@ -208,17 +224,18 @@ PUBLIC	VL_SetScreen
 ; set horizontal panning
 ;
 	mov	dx,ATR_INDEX
-	mov	al,ATR_PELPAN or 20h
+	mov	al,ATR_PELPAN | 20h
 	out	dx,al
-	jmp	$+2
-	mov	al,[BYTE pel]		;pel pan value
+	jmp	short $+2
+	mov	al,[pel]		;pel pan value
 	out	dx,al
 
 	sti
 
-	ret
-
-ENDP
+	pop	bp
+	retf
+%undef crtc
+%undef pel
 
 
 ;===========================================================================
@@ -234,9 +251,17 @@ ENDP
 ;
 ;============================================================================
 
-PROC	VL_ScreenToScreen	source:WORD, dest:WORD, wide:WORD, height:WORD
-PUBLIC	VL_ScreenToScreen
-USES	SI,DI
+global	_VL_ScreenToScreen
+_VL_ScreenToScreen:		; PROC VL_ScreenToScreen source:WORD, dest:WORD, wide:WORD, height:WORD
+	push	bp			; USES SI,DI
+	mov	bp,sp
+	push	si
+	push	di
+%define source	bp+6
+%define dest	bp+8
+%define wide	bp+10
+%define height	bp+12
+
 
 	pushf
 	cli
@@ -249,13 +274,13 @@ USES	SI,DI
 	out	dx,al
 	inc	dx
 	in	al,dx
-	and	al,NOT 3
+	and	al,~3
 	or	al,1
 	out	dx,al
 
 	popf
 
-	mov	bx,[linewidth]
+	mov	bx,[_linewidth]
 	sub	bx,[wide]
 
 	mov	ax,SCREENSEG
@@ -267,33 +292,37 @@ USES	SI,DI
 	mov	dx,[height]				;scan lines to draw
 	mov	ax,[wide]
 
-@@lineloop:
+.lineloop:
 	mov	cx,ax
 	rep	movsb
 	add	si,bx
 	add	di,bx
 
 	dec	dx
-	jnz	@@lineloop
+	jnz	.lineloop
 
 	mov	dx,GC_INDEX+1
 	in	al,dx
-	and	al,NOT 3
+	and	al,~3
 	out	dx,al
 
 	mov	ax,ss
 	mov	ds,ax					;restore turbo's data segment
 
-	ret
-
-ENDP
+	pop	di
+	pop	si
+	pop	bp
+	retf
+%undef source
+%undef dest
+%undef wide
+%undef height
 
 
 ;===========================================================================
 
 
-	MASM
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
+;=========================================================
 ;
 ; Name:	VL_VideoID
 ;
@@ -312,53 +341,53 @@ ENDP
 ; 	81h = HGC+
 ; 	82h = Hercules InColor
 ;
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
+;=========================================================
 
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
+;=========================================================
 ;
 ; Equates
 ;
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
-VIDstruct	STRUC		; corresponds to C data structure
-
-Video0Type	DB	?	; first subsystem type
-Display0Type	DB	? 	; display attached to first subsystem
-
-Video1Type	DB	?	; second subsystem type
-Display1Type	DB	?	; display attached to second subsystem
-
-VIDstruct	ENDS
+;=========================================================
+;VIDstruct	STRUC		; corresponds to C data structure
+Video0Type		equ	0	; first subsystem type
+Display0Type	equ	1 	; display attached to first subsystem
+Video1Type		equ	2	; second subsystem type
+Display1Type	equ	3	; display attached to second subsystem
+VIDstruct_size	equ	4
+;VIDstruct	ENDS
 
 
-Device0	EQU	word ptr Video0Type[di]
-Device1	EQU	word ptr Video1Type[di]
+%define Device0	word [di+Video0Type]
+%define Device1	word [di+Video1Type]
 
 
-MDA	EQU	1	; subsystem types
-CGA	EQU	2
-EGA	EQU	3
-MCGA	EQU	4
-VGA	EQU	5
-HGC	EQU	80h
-HGCPlus	EQU	81h
-InColor	EQU	82h
+MDA	equ	1	; subsystem types
+CGA	equ	2
+EGA	equ	3
+MCGA	equ	4
+VGA	equ	5
+HGC	equ	80h
+HGCPlus	equ	81h
+InColor	equ	82h
 
-MDADisplay	EQU	1	; display types
-CGADisplay	EQU	2
-EGAColorDisplay	EQU	3
-PS2MonoDisplay	EQU	4
-PS2ColorDisplay	EQU	5
+MDADisplay	equ	1	; display types
+CGADisplay	equ	2
+EGAColorDisplay	equ	3
+PS2MonoDisplay	equ	4
+PS2ColorDisplay	equ	5
 
-TRUE	EQU	1
-FALSE	EQU	0
+TRUE	equ	1
+FALSE	equ	0
 
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
+;=========================================================
 ;
 ; Program
 ;
-;อออออออออออออออออออออออออออออออออออออออออออออออออออออออออ
+;=========================================================
 
-Results	VIDstruct <>	;results go here!
+; this data lives in the code segment and is addressed through DS = CS
+
+Results	times VIDstruct_size db 0	;results go here!
 
 EGADisplays	DB	CGADisplay	; 0000b, 0001b	(EGA switch values)
 	DB	EGAColorDisplay	; 0010b, 0011b
@@ -384,20 +413,20 @@ DCCtable	DB	0,0	; translate table for INT 10h func 1Ah
 TestSequence	DB	TRUE	; this list of flags and addresses
 	DW	FindPS2	;  determines the order in which this
 			;  program looks for the various
-EGAflag	DB	?	;  subsystems
+EGAflag	DB	0	;  subsystems
 	DW	FindEGA
 
-CGAflag	DB	?
+CGAflag	DB	0
 	DW	FindCGA
 
-Monoflag	DB	?
+Monoflag	DB	0
 	DW	FindMono
 
 NumberOfTests	EQU	($-TestSequence)/3
 
 
-PUBLIC	VL_VideoID
-VL_VideoID	PROC
+global	_VL_VideoID
+_VL_VideoID:					; VL_VideoID PROC (far)
 
 	push	bp	; preserve caller registers
 	mov	bp,sp
@@ -407,11 +436,11 @@ VL_VideoID	PROC
 
 	push	cs
 	pop	ds
-	ASSUME	DS:@Code
+	;ASSUME	DS:@Code
 
 ; initialize the data structure that will contain the results
 
-	lea	di,Results	; DS:DI -> start of data structure
+	mov	di,Results	; DS:DI -> start of data structure (TASM: lea di,Results, assembled as mov)
 
 	mov	Device0,0	; zero these variables
 	mov	Device1,0
@@ -420,17 +449,17 @@ VL_VideoID	PROC
 ; tabulated in TestSequence; each subroutine sets flags in TestSequence
 ; to indicate whether subsequent subroutines need to be called
 
-	mov	byte ptr CGAflag,TRUE
-	mov	byte ptr EGAflag,TRUE
-	mov	byte ptr Monoflag,TRUE
+	mov	byte [CGAflag],TRUE
+	mov	byte [EGAflag],TRUE
+	mov	byte [Monoflag],TRUE
 
 	mov	cx,NumberOfTests
-	mov	si,offset TestSequence
+	mov	si,TestSequence
 
-@@L01:	lodsb		; AL := flag
+.L01:	lodsb		; AL := flag
 	test	al,al
 	lodsw		; AX := subroutine address
-	jz	@@L02	; skip subroutine if flag is false
+	jz	.L02	; skip subroutine if flag is false
 
 	push	si
 	push	cx
@@ -438,13 +467,13 @@ VL_VideoID	PROC
 	pop	cx
 	pop	si
 
-@@L02:	loop	@@L01
+.L02:	loop	.L01
 
 ; determine which subsystem is active
 
 	call	FindActive
 
-	mov	al,Results.Video0Type
+	mov	al,[Results+Video0Type]
 	mov	ah,0	; was:  Results.Display0Type
 
 	pop	di	; restore caller registers and return
@@ -452,9 +481,9 @@ VL_VideoID	PROC
 	pop	ds
 	mov	sp,bp
 	pop	bp
-	ret
+	retf
 
-VL_VideoID	ENDP
+;VL_VideoID	ENDP
 
 
 ;
@@ -464,13 +493,13 @@ VL_VideoID	ENDP
 ; Display Combination Code (DCC) for each video subsystem present.
 ;
 
-FindPS2	PROC	near
+FindPS2:			; PROC near
 
 	mov	ax,1A00h
 	int	10h	; call video BIOS for info
 
 	cmp	al,1Ah
-	jne	@@L13	; exit if function not supported (i.e.,
+	jne	.L13	; exit if function not supported (i.e.,
 			;  no MCGA or VGA in system)
 
 ; convert BIOS DCCs into specific subsystems & displays
@@ -479,42 +508,42 @@ FindPS2	PROC	near
 	xor	bh,bh	; BX := DCC for active subsystem
 
 	or	ch,ch
-	jz	@@L11	; jump if only one subsystem present
+	jz	.L11	; jump if only one subsystem present
 
 	mov	bl,ch	; BX := inactive DCC
 	add	bx,bx
-	mov	ax,[bx+offset DCCtable]
+	mov	ax,[bx+DCCtable]
 
 	mov	Device1,ax
 
 	mov	bl,cl
 	xor	bh,bh	; BX := active DCC
 
-@@L11:	add	bx,bx
-	mov	ax,[bx+offset DCCtable]
+.L11:	add	bx,bx
+	mov	ax,[bx+DCCtable]
 
 	mov	Device0,ax
 
 ; reset flags for subsystems that have been ruled out
 
-	mov	byte ptr CGAflag,FALSE
-	mov	byte ptr EGAflag,FALSE
-	mov	byte ptr Monoflag,FALSE
+	mov	byte [CGAflag],FALSE
+	mov	byte [EGAflag],FALSE
+	mov	byte [Monoflag],FALSE
 
-	lea	bx,Video0Type[di]  ; if the BIOS reported an MDA ...
-	cmp	byte ptr [bx],MDA
-	je	@@L12
+	lea	bx,[di+Video0Type]  ; if the BIOS reported an MDA ...
+	cmp	byte [bx],MDA
+	je	.L12
 
-	lea	bx,Video1Type[di]
-	cmp	byte ptr [bx],MDA
-	jne	@@L13
+	lea	bx,[di+Video1Type]
+	cmp	byte [bx],MDA
+	jne	.L13
 
-@@L12:	mov	word ptr [bx],0    ; ... Hercules can't be ruled out
-	mov	byte ptr Monoflag,TRUE
+.L12:	mov	word [bx],0    ; ... Hercules can't be ruled out
+	mov	byte [Monoflag],TRUE
 
-@@L13:	ret
+.L13:	ret
 
-FindPS2	ENDP
+;FindPS2	ENDP
 
 
 ;
@@ -523,7 +552,7 @@ FindPS2	ENDP
 ; Look for an EGA.  This is done by making a call to an EGA BIOS function
 ;  which doesn't exist in the default (MDA, CGA) BIOS.
 
-FindEGA	PROC	near	; Caller:	AH = flags
+FindEGA:			; PROC near	; Caller:	AH = flags
 			; Returns:	AH = flags
 			;		Video0Type and
 			;		 Display0Type updated
@@ -535,46 +564,46 @@ FindEGA	PROC	near	; Caller:	AH = flags
 			;  BL <> 10H
 			;  CL = switch setting
 	cmp	bl,10h
-	je	@@L22	; jump if EGA BIOS not present
+	je	.L22	; jump if EGA BIOS not present
 
 	mov	al,cl
 	shr	al,1	; AL := switches/2
-	mov	bx,offset EGADisplays
+	mov	bx,EGADisplays
 	xlat		; determine display type from switches
 	mov	ah,al	; AH := display type
 	mov	al,EGA	; AL := subystem type
 	call	FoundDevice
 
 	cmp	ah,MDADisplay
-	je	@@L21	; jump if EGA has a monochrome display
+	je	.L21	; jump if EGA has a monochrome display
 
-	mov	CGAflag,FALSE	; no CGA if EGA has color display
-	jmp	short @@L22
+	mov	byte [CGAflag],FALSE	; no CGA if EGA has color display
+	jmp	short .L22
 
-@@L21:	mov	Monoflag,FALSE	; EGA has a mono display, so MDA and
+.L21:	mov	byte [Monoflag],FALSE	; EGA has a mono display, so MDA and
 			;  Hercules are ruled out
-@@L22:	ret
+.L22:	ret
 
-FindEGA	ENDP
+;FindEGA	ENDP
 
 ;
 ; FindCGA
 ;
 ; This is done by looking for the CGA's 6845 CRTC at I/O port 3D4H.
 ;
-FindCGA	PROC	near	; Returns:	VIDstruct updated
+FindCGA:			; PROC near	; Returns:	VIDstruct updated
 
 	mov	dx,3D4h	; DX := CRTC address port
 	call	Find6845
-	jc	@@L31	; jump if not present
+	jc	.L31	; jump if not present
 
 	mov	al,CGA
 	mov	ah,CGADisplay
 	call	FoundDevice
 
-@@L31:	ret
+.L31:	ret
 
-FindCGA	ENDP
+;FindCGA	ENDP
 
 ;
 ; FindMono
@@ -592,11 +621,11 @@ FindCGA	ENDP
 ; 101b = InColor card
 ;
 
-FindMono	PROC	near	; Returns:	VIDstruct updated
+FindMono:			; PROC near	; Returns:	VIDstruct updated
 
 	mov	dx,3B4h	; DX := CRTC address port
 	call	Find6845
-	jc	@@L44	; jump if not present
+	jc	.L44	; jump if not present
 
 	mov	dl,0BAh	; DX := 3BAh (status port)
 	in	al,dx
@@ -604,18 +633,18 @@ FindMono	PROC	near	; Returns:	VIDstruct updated
 	mov	ah,al	; AH := bit 7 (vertical sync on HGC)
 
 	mov	cx,8000h	; do this 32768 times
-@@L41:	in	al,dx
+.L41:	in	al,dx
 	and	al,80h	; isolate bit 7
 	cmp	ah,al
-	loope	@@L41	; wait for bit 7 to change
-	jne	@@L42	; if bit 7 changed, it's a Hercules
+	loope	.L41	; wait for bit 7 to change
+	jne	.L42	; if bit 7 changed, it's a Hercules
 
 	mov	al,MDA	; if bit 7 didn't change, it's an MDA
 	mov	ah,MDADisplay
 	call	FoundDevice
-	jmp	short @@L44
+	jmp	short .L44
 
-@@L42:	in	al,dx
+.L42:	in	al,dx
 	mov	dl,al	; DL := value from status port
 	and	dl,01110000b	; mask bits 4 thru 6
 
@@ -623,20 +652,20 @@ FindMono	PROC	near	; Returns:	VIDstruct updated
 
 	mov	al,HGCPlus	; look for an HGC+
 	cmp	dl,00010000b
-	je	@@L43	; jump if it's an HGC+
+	je	.L43	; jump if it's an HGC+
 
 	mov	al,HGC	; look for an InColor card or HGC
 	cmp	dl,01010000b
-	jne	@@L43	; jump if it's not an InColor card
+	jne	.L43	; jump if it's not an InColor card
 
 	mov	al,InColor	; it's an InColor card
 	mov	ah,EGAColorDisplay
 
-@@L43:	call	FoundDevice
+.L43:	call	FoundDevice
 
-@@L44:	ret
+.L44:	ret
 
-FindMono	ENDP
+;FindMono	ENDP
 
 ;
 ; Find6845
@@ -647,7 +676,7 @@ FindMono	ENDP
 ; present at the specified port addr.
 ;
 
-Find6845	PROC	near	; Caller:  DX = port addr
+Find6845:			; PROC near	; Caller:  DX = port addr
 			; Returns: cf set if not present
 	mov	al,0Fh
 	out	dx,al	; select 6845 reg 0Fh (Cursor Low)
@@ -658,7 +687,7 @@ Find6845	PROC	near	; Caller:  DX = port addr
 	out	dx,al	; try to write to 6845
 
 	mov	cx,100h
-@@L51:	loop	@@L51	; wait for 6845 to respond
+.L51:	loop	.L51	; wait for 6845 to respond
 
 	in	al,dx
 	xchg	ah,al	; AH := returned value
@@ -666,13 +695,13 @@ Find6845	PROC	near	; Caller:  DX = port addr
 	out	dx,al	; restore original value
 
 	cmp	ah,66h	; test whether 6845 responded
-	je	@@L52	; jump if it did (cf is reset)
+	je	.L52	; jump if it did (cf is reset)
 
 	stc		; set carry flag if no 6845 present
 
-@@L52:	ret
+.L52:	ret
 
-Find6845	ENDP
+;Find6845	ENDP
 
 
 ;
@@ -682,37 +711,37 @@ Find6845	ENDP
 ; current video mode determines which subsystem is active.
 ;
 
-FindActive	PROC	near
+FindActive:			; PROC near
 
-	cmp	word ptr Device1,0
-	je	@@L63	; exit if only one subsystem
+	cmp	Device1,0
+	je	.L63	; exit if only one subsystem
 
-	cmp	Video0Type[di],4	; exit if MCGA or VGA present
-	jge	@@L63	;  (INT 10H function 1AH
-	cmp	Video1Type[di],4	;  already did the work)
-	jge	@@L63
+	cmp	byte [di+Video0Type],4	; exit if MCGA or VGA present
+	jge	.L63	;  (INT 10H function 1AH
+	cmp	byte [di+Video1Type],4	;  already did the work)
+	jge	.L63
 
 	mov	ah,0Fh
 	int	10h	; AL := current BIOS video mode
 
 	and	al,7
 	cmp	al,7	; jump if monochrome
-	je	@@L61	;  (mode 7 or 0Fh)
+	je	.L61	;  (mode 7 or 0Fh)
 
-	cmp	Display0Type[di],MDADisplay
-	jne	@@L63	; exit if Display0 is color
-	jmp	short @@L62
+	cmp	byte [di+Display0Type],MDADisplay
+	jne	.L63	; exit if Display0 is color
+	jmp	short .L62
 
-@@L61:	cmp	Display0Type[di],MDADisplay
-	je	@@L63	; exit if Display0 is monochrome
+.L61:	cmp	byte [di+Display0Type],MDADisplay
+	je	.L63	; exit if Display0 is monochrome
 
-@@L62:	mov	ax,Device0	; make Device0 currently active
+.L62:	mov	ax,Device0	; make Device0 currently active
 	xchg	ax,Device1
 	mov	Device0,ax
 
-@@L63:	ret
+.L63:	ret
 
-FindActive	ENDP
+;FindActive	ENDP
 
 
 ;
@@ -721,22 +750,16 @@ FindActive	ENDP
 ; This routine updates the list of subsystems.
 ;
 
-FoundDevice	PROC	near	; Caller:    AH = display #
+FoundDevice:		; PROC near	; Caller:    AH = display #
 			;	     AL = subsystem #
 			; Destroys:  BX
-	lea	bx,Video0Type[di]
-	cmp	byte ptr [bx],0
-	je	@@L71	; jump if 1st subsystem
+	lea	bx,[di+Video0Type]
+	cmp	byte [bx],0
+	je	.L71	; jump if 1st subsystem
 
-	lea	bx,Video1Type[di]	; must be 2nd subsystem
+	lea	bx,[di+Video1Type]	; must be 2nd subsystem
 
-@@L71:	mov	[bx],ax	; update list entry
+.L71:	mov	[bx],ax	; update list entry
 	ret
 
-FoundDevice	ENDP
-
-IDEAL
-
-
-
-END
+;FoundDevice	ENDP

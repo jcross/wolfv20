@@ -1,7 +1,6 @@
 // WL_STATE.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 /*
 =============================================================================
@@ -95,7 +94,7 @@ void SpawnNewObj (unsigned tilex, unsigned tiley, statetype *state)
 
 	actorat[tilex][tiley] = new;
 	new->areanumber =
-		*(mapsegs[0] + farmapylookup[new->tiley]+new->tilex) - AREATILE;
+		*(MAPSEG(0) + farmapylookup[new->tiley]+new->tilex) - AREATILE;
 }
 
 
@@ -325,7 +324,7 @@ boolean TryWalk (objtype *ob)
 
 
 	ob->areanumber =
-		*(mapsegs[0] + farmapylookup[ob->tiley]+ob->tilex) - AREATILE;
+		*(MAPSEG(0) + farmapylookup[ob->tiley]+ob->tilex) - AREATILE;
 
 	ob->distance = TILEGLOBAL;
 	return true;
@@ -1033,6 +1032,7 @@ void DamageActor (objtype *ob, unsigned damage)
 =
 =====================
 */
+
 
 boolean CheckLine (objtype *ob)
 {

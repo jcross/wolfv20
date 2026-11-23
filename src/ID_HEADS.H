@@ -1,20 +1,22 @@
 // ID_GLOB.H
 
 
-#include <ALLOC.H>
-#include <CTYPE.H>
-#include <DOS.H>
-#include <ERRNO.H>
-#include <FCNTL.H>
-#include <IO.H>
-#include <MEM.H>
-#include <PROCESS.H>
-#include <STDIO.H>
-#include <STDLIB.H>
-#include <STRING.H>
-#include <SYS\STAT.H>
-#include <VALUES.H>
-#include <DIR.H>
+#include <ctype.h>
+#include <dos.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <io.h>
+#include <malloc.h>
+#include <process.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <limits.h>
+#include <direct.h>
+#include "ID_PORT.H"
+
 #define __ID_GLOB__
 #include "VERSION.H"
 
@@ -66,9 +68,9 @@ extern	char		far signon;
 //
 
 typedef	enum	{false,true}	boolean;
-typedef	unsigned	char		byte;
-typedef	unsigned	int			word;
-typedef	unsigned	long		longword;
+typedef	uint8_t			byte;
+typedef	unsigned int		word;		// 16 bits; not uint16_t (unsigned short), a different type
+typedef	uint32_t		longword;
 typedef	byte *					Ptr;
 
 typedef	struct

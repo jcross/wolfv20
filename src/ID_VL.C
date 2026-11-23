@@ -1,12 +1,11 @@
 // ID_VL.C
 
 #include <dos.h>
-#include <alloc.h>
-#include <mem.h>
+#include <stdlib.h>
+#include <malloc.h>
 #include <string.h>
 #include "ID_HEAD.H"
 #include "ID_VL.H"
-#pragma hdrstop
 
 //
 // SC_INDEX is expected to stay at SC_MAPMASK for proper operation
@@ -29,12 +28,10 @@ byte		far	palette1[256][3],far palette2[256][3];
 
 //===========================================================================
 
-// asm
+// asm: VL_VideoID, VL_SetCRTC, VL_SetScreen, VL_WaitVBL are in ID_VL_A.ASM (ID_VL.H)
 
-int	 VL_VideoID (void);
-void VL_SetCRTC (int crtc);
-void VL_SetScreen (int crtc, int pelpan);
-void VL_WaitVBL (int vbls);
+// ID_US_1.C (ID_VL.C includes ID_HEAD.H, not ID_US.H)
+int		US_CheckParm (char *parm,char **strings);
 
 //===========================================================================
 
@@ -72,7 +69,7 @@ void	VL_Startup (void)
 {
 	int i,videocard;
 
-	asm	cld;
+	_asm	cld;
 
 	videocard = VL_VideoID ();
 	for (i = 1;i < _argc;i++)
@@ -114,8 +111,10 @@ void	VL_Shutdown (void)
 
 void	VL_SetVGAPlaneMode (void)
 {
-asm	mov	ax,0x13
-asm	int	0x10
+	_asm {
+	mov	ax,0x13
+	int	0x10
+	}
 	VL_DePlaneVGA ();
 	VGAMAPMASK(15);
 	VL_SetLineWidth (40);
@@ -132,8 +131,10 @@ asm	int	0x10
 
 void	VL_SetTextMode (void)
 {
-asm	mov	ax,3
-asm	int	0x10
+	_asm {
+	mov	ax,3
+	int	0x10
+	}
 }
 
 //===========================================================================
@@ -150,25 +151,27 @@ asm	int	0x10
 
 void VL_ClearVideo (byte color)
 {
-asm	mov	dx,GC_INDEX
-asm	mov	al,GC_MODE
-asm	out	dx,al
-asm	inc	dx
-asm	in	al,dx
-asm	and	al,0xfc				// write mode 0 to store directly to video
-asm	out	dx,al
+	_asm {
+	mov	dx,GC_INDEX
+	mov	al,GC_MODE
+	out	dx,al
+	inc	dx
+	in	al,dx
+	and	al,0xfc				// write mode 0 to store directly to video
+	out	dx,al
 
-asm	mov	dx,SC_INDEX
-asm	mov	ax,SC_MAPMASK+15*256
-asm	out	dx,ax				// write through all four planes
+	mov	dx,SC_INDEX
+	mov	ax,SC_MAPMASK+15*256
+	out	dx,ax				// write through all four planes
 
-asm	mov	ax,SCREENSEG
-asm	mov	es,ax
-asm	mov	al,[color]
-asm	mov	ah,al
-asm	mov	cx,0x8000			// 0x8000 words, clearing 8 video bytes/word
-asm	xor	di,di
-asm	rep	stosw
+	mov	ax,SCREENSEG
+	mov	es,ax
+	mov	al,[color]
+	mov	ah,al
+	mov	cx,0x8000			// 0x8000 words, clearing 8 video bytes/word
+	xor	di,di
+	rep	stosw
+	}
 }
 
 
@@ -368,47 +371,52 @@ void VL_GetColor	(int color, int *red, int *green, int *blue)
 =================
 */
 
+//
+// T43: always the rep outsb path. VL_TestPaletteSet writes 0..767 and reads them back, but the
+// DAC keeps 6 bits, so the compare fails on any standard VGA and fastpalette stays false: the
+// original always took the slow loop (lodsb/out x3, loop). The V20 has rep outsb (a 186
+// instruction); it writes the same 768 bytes in the same order.
+//
 void VL_SetPalette (byte far *palette)
 {
-	int	i;
-
 //	outportb (PEL_WRITE_ADR,0);
 //	for (i=0;i<768;i++)
 //		outportb(PEL_DATA,*palette++);
 
-	asm	mov	dx,PEL_WRITE_ADR
-	asm	mov	al,0
-	asm	out	dx,al
-	asm	mov	dx,PEL_DATA
-	asm	lds	si,[palette]
+	_asm {
+	mov	dx,PEL_WRITE_ADR
+	mov	al,0
+	out	dx,al
+	mov	dx,PEL_DATA
+	lds	si,[palette]
 
-	asm	test	[ss:fastpalette],1
-	asm	jz	slowset
+	test	word ptr [ss:fastpalette],1
+	jz	slowset
 //
 // set palette fast for cards that can take it
 //
-	asm	mov	cx,768
-	asm	rep outsb
-	asm	jmp	done
+	mov	cx,768
+	rep outsb
+	jmp	short done
 
 //
 // set palette slowly for some video cards
 //
 slowset:
-	asm	mov	cx,256
+	mov	cx,256
 setloop:
-	asm	lodsb
-	asm	out	dx,al
-	asm	lodsb
-	asm	out	dx,al
-	asm	lodsb
-	asm	out	dx,al
-	asm	loop	setloop
+	lodsb
+	out	dx,al
+	lodsb
+	out	dx,al
+	lodsb
+	out	dx,al
+	loop	setloop
 
 done:
-	asm	mov	ax,ss
-	asm	mov	ds,ax
-
+	mov	ax,ss
+	mov	ds,ax
+	}
 }
 
 
@@ -568,10 +576,12 @@ void VL_TestPaletteSet (void)
 
 void VL_ColorBorder (int color)
 {
-	_AH=0x10;
-	_AL=1;
-	_BH=color;
-	geninterrupt (0x10);
+	_asm {
+	mov	ah,0x10
+	mov	al,1
+	mov	bh,byte ptr [color]
+	int	0x10
+	}
 	bordercolor = color;
 }
 
@@ -761,14 +771,16 @@ void VL_MemToLatch (byte far *source, int width, int height, unsigned dest)
 		VGAMAPMASK(mask);
 		mask <<= 1;
 
-asm	mov	cx,count
-asm mov ax,SCREENSEG
-asm mov es,ax
-asm	mov	di,[dest]
-asm	lds	si,[source]
-asm	rep movsb
-asm mov	ax,ss
-asm	mov	ds,ax
+		_asm {
+		mov	cx,count
+		mov ax,SCREENSEG
+		mov es,ax
+		mov	di,[dest]
+		lds	si,[source]
+		rep movsb
+		mov	ax,ss
+		mov	ds,ax
+		}
 
 		source+= count;
 	}
@@ -863,32 +875,34 @@ void VL_LatchToScreen (unsigned source, int width, int height, int x, int y)
 	VGAWRITEMODE(1);
 	VGAMAPMASK(15);
 
-asm	mov	di,[y]				// dest = bufferofs+ylookup[y]+(x>>2)
-asm	shl	di,1
-asm	mov	di,[WORD PTR ylookup+di]
-asm	add	di,[bufferofs]
-asm	mov	ax,[x]
-asm	shr	ax,2
-asm	add	di,ax
+	_asm {
+	mov	di,[y]				// dest = bufferofs+ylookup[y]+(x>>2)
+	shl	di,1
+	mov	di,[WORD PTR ylookup+di]
+	add	di,[bufferofs]
+	mov	ax,[x]
+	shr	ax,2
+	add	di,ax
 
-asm	mov	si,[source]
-asm	mov	ax,[width]
-asm	mov	bx,[linewidth]
-asm	sub	bx,ax
-asm	mov	dx,[height]
-asm	mov	cx,SCREENSEG
-asm	mov	ds,cx
-asm	mov	es,cx
+	mov	si,[source]
+	mov	ax,[width]
+	mov	bx,[linewidth]
+	sub	bx,ax
+	mov	dx,[height]
+	mov	cx,SCREENSEG
+	mov	ds,cx
+	mov	es,cx
 
 drawline:
-asm	mov	cx,ax
-asm	rep movsb
-asm	add	di,bx
-asm	dec	dx
-asm	jnz	drawline
+	mov	cx,ax
+	rep movsb
+	add	di,bx
+	dec	dx
+	jnz	drawline
 
-asm	mov	ax,ss
-asm	mov	ds,ax
+	mov	ax,ss
+	mov	ds,ax
+	}
 
 	VGAWRITEMODE(0);
 }
@@ -1016,40 +1030,42 @@ void VL_DrawLatch8String (char *str, unsigned tile8ptr, int printx, int printy)
 	{
 		src = tile8ptr + (*str<<4);		// each character is 16 latch bytes
 
-asm	mov	si,[src]
-asm	mov	di,[dest]
-asm	mov	dx,[linewidth]
+		_asm {
+		mov	si,[src]
+		mov	di,[dest]
+		mov	dx,[linewidth]
 
-asm	mov	ax,SCREENSEG
-asm	mov	ds,ax
+		mov	ax,SCREENSEG
+		mov	ds,ax
 
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
-asm	lodsw
-asm	mov	[di],ax
-asm	add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
+		lodsw
+		mov	[di],ax
+		add	di,dx
 
-asm	mov	ax,ss
-asm	mov	ds,ax
+		mov	ax,ss
+		mov	ds,ax
+		}
 
 		str++;
 		printx += 8;

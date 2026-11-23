@@ -100,6 +100,11 @@ typedef struct {
 		void (* routine)(int temp1);
 		} CP_itemtype;
 
+// Most menu routines take no argument but are called through routine(int). Borland converted
+// the pointers with a warning; C needs the cast. Watcom passes the int in AX, which a
+// (void) function never reads, so the call does what Borland's did.
+#define CP_ROUTINE(f)	((void (*)(int))(f))
+
 typedef struct {
 		int allowed[4];
 		} CustomCtrls;
@@ -126,6 +131,7 @@ void TicDelay(int count);
 void CacheLump(int lumpstart,int lumpend);
 void UnCacheLump(int lumpstart,int lumpend);
 void StartCPMusic(int song);
+void FreeMusic(void);
 int  Confirm(char far *string);
 void Message(char far *string);
 void CheckPause(void);
@@ -212,7 +218,8 @@ enum
 	viewscores,
 	backtodemo,
 	quit
-} menuitems;
+};		// was "} menuitems;": a variable defined in every file, which Borland merged as a
+		// communal and nothing uses
 
 //
 // WL_INTER

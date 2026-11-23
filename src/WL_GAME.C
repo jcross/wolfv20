@@ -1,10 +1,9 @@
 // WL_GAME.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 #ifdef MYPROFILE
-#include <TIME.H>
+#include <time.h>
 #endif
 
 
@@ -224,7 +223,7 @@ void ScanInfoPlane (void)
 	int			tile;
 	unsigned	far	*start;
 
-	start = mapsegs[1];
+	start = MAPSEG(1);
 	for (y=0;y<mapheight;y++)
 		for (x=0;x<mapwidth;x++)
 		{
@@ -650,8 +649,8 @@ void SetupGameLevel (void)
 	CA_CacheMap (gamestate.mapon+10*gamestate.episode);
 	mapon-=gamestate.episode*10;
 
-	mapwidth = mapheaderseg[mapon]->width;
-	mapheight = mapheaderseg[mapon]->height;
+	mapwidth = ((maptype far *)MEMPTR(mapheaderseg[mapon]))->width;
+	mapheight = ((maptype far *)MEMPTR(mapheaderseg[mapon]))->height;
 
 	if (mapwidth != 64 || mapheight != 64)
 		Quit ("Map not 64*64!");
@@ -662,7 +661,7 @@ void SetupGameLevel (void)
 //
 	memset (tilemap,0,sizeof(tilemap));
 	memset (actorat,0,sizeof(actorat));
-	map = mapsegs[0];
+	map = MAPSEG(0);
 	for (y=0;y<mapheight;y++)
 		for (x=0;x<mapwidth;x++)
 		{
@@ -671,13 +670,13 @@ void SetupGameLevel (void)
 			{
 			// solid wall
 				tilemap[x][y] = tile;
-				(unsigned)actorat[x][y] = tile;
+				actorat[x][y] = (objtype *)(tile);
 			}
 			else
 			{
 			// area floor
 				tilemap[x][y] = 0;
-				(unsigned)actorat[x][y] = 0;
+				actorat[x][y] = (objtype *)(0);
 			}
 		}
 
@@ -688,7 +687,7 @@ void SetupGameLevel (void)
 	InitDoorList ();
 	InitStaticList ();
 
-	map = mapsegs[0];
+	map = MAPSEG(0);
 	for (y=0;y<mapheight;y++)
 		for (x=0;x<mapwidth;x++)
 		{
@@ -726,7 +725,7 @@ void SetupGameLevel (void)
 //
 // take out the ambush markers
 //
-	map = mapsegs[0];
+	map = MAPSEG(0);
 	for (y=0;y<mapheight;y++)
 		for (x=0;x<mapwidth;x++)
 		{
@@ -915,7 +914,7 @@ void StartDemoRecord (int levelnumber)
 {
 	MM_GetPtr (&demobuffer,MAXDEMOSIZE);
 	MM_SetLock (&demobuffer,true);
-	demoptr = (char far *)demobuffer;
+	demoptr = (char far *)MEMPTR(demobuffer);
 	lastdemoptr = demoptr+MAXDEMOSIZE;
 
 	*demoptr = levelnumber;
@@ -940,9 +939,9 @@ void FinishDemoRecord (void)
 
 	demorecord = false;
 
-	length = demoptr - (char far *)demobuffer;
+	length = demoptr - (char far *)MEMPTR(demobuffer);
 
-	demoptr = ((char far *)demobuffer)+1;
+	demoptr = ((char far *)MEMPTR(demobuffer))+1;
 	*(unsigned far *)demoptr = length;
 
 	CenterWindow(24,3);
@@ -956,7 +955,7 @@ void FinishDemoRecord (void)
 		if (level>=0 && level<=9)
 		{
 			demoname[4] = '0'+level;
-			CA_WriteFile (demoname,(void far *)demobuffer,length);
+			CA_WriteFile (demoname,MEMPTR(demobuffer),length);
 		}
 	}
 
@@ -1054,19 +1053,20 @@ void PlayDemo (int demonumber)
 #endif
 
 	CA_CacheGrChunk(dems[demonumber]);
-	demoptr = grsegs[dems[demonumber]];
+	demoptr = MEMPTR(grsegs[dems[demonumber]]);
 	MM_SetLock (&grsegs[dems[demonumber]],true);
 #else
 	demoname[4] = '0'+demonumber;
 	CA_LoadFile (demoname,&demobuffer);
 	MM_SetLock (&demobuffer,true);
-	demoptr = (char far *)demobuffer;
+	demoptr = (char far *)MEMPTR(demobuffer);
 #endif
 
 	NewGame (1,0);
 	gamestate.mapon = *demoptr++;
 	gamestate.difficulty = gd_hard;
-	length = *((unsigned far *)demoptr)++;
+	length = *(unsigned far *)demoptr;
+	demoptr += 2;
 	demoptr++;
 	lastdemoptr = demoptr-4+length;
 
@@ -1287,14 +1287,14 @@ startplayloop:
 #ifdef SPEAR
 		if (spearflag)
 		{
-			SD_StopSound();
-			SD_PlaySound(GETSPEARSND);
+			NOT_SPEAR10(SD_StopSound();)		// Spear v1.0 (gamesrc-ver-recreation): no stop, and it waits for
+			SD_PlaySound(GETSPEARSND);			// the digitized sound itself
 			if (DigiMode != sds_Off)
 			{
-				long lasttimecount = TimeCount;
+				NOT_SPEAR10(long lasttimecount = TimeCount;)
 
-				while(TimeCount < lasttimecount+150)
-				//while(DigiPlaying!=false)
+				NOT_SPEAR10(while(TimeCount < lasttimecount+150))
+				SPEAR10_ONLY(while(DigiPlaying!=false))	// was //while(DigiPlaying!=false)
 					SD_Poll();
 			}
 			else
@@ -1346,12 +1346,10 @@ startplayloop:
 
 				CheckHighScore (gamestate.score,gamestate.mapon+1);
 
-				#pragma warn -sus
 				#ifndef JAPAN
 				_fstrcpy(MainMenu[viewscores].string,STR_VS);
 				#endif
-				MainMenu[viewscores].routine = CP_ViewScores;
-				#pragma warn +sus
+				MainMenu[viewscores].routine = CP_ROUTINE(CP_ViewScores);
 
 				return;
 			}
@@ -1368,12 +1366,10 @@ startplayloop:
 
 				CheckHighScore (gamestate.score,gamestate.mapon+1);
 
-				#pragma warn -sus
 				#ifndef JAPAN
 				_fstrcpy(MainMenu[viewscores].string,STR_VS);
 				#endif
-				MainMenu[viewscores].routine = CP_ViewScores;
-				#pragma warn +sus
+				MainMenu[viewscores].routine = CP_ROUTINE(CP_ViewScores);
 
 				return;
 			}
@@ -1440,12 +1436,10 @@ startplayloop:
 
 			CheckHighScore (gamestate.score,gamestate.mapon+1);
 
-			#pragma warn -sus
 			#ifndef JAPAN
 			_fstrcpy(MainMenu[viewscores].string,STR_VS);
 			#endif
-			MainMenu[viewscores].routine = CP_ViewScores;
-			#pragma warn +sus
+			MainMenu[viewscores].routine = CP_ROUTINE(CP_ViewScores);
 
 			return;
 
@@ -1464,12 +1458,10 @@ startplayloop:
 
 			CheckHighScore (gamestate.score,gamestate.mapon+1);
 
-			#pragma warn -sus
 			#ifndef JAPAN
 			_fstrcpy(MainMenu[viewscores].string,STR_VS);
 			#endif
-			MainMenu[viewscores].routine = CP_ViewScores;
-			#pragma warn +sus
+			MainMenu[viewscores].routine = CP_ROUTINE(CP_ViewScores);
 
 			return;
 

@@ -18,7 +18,6 @@
 //
 
 #include "ID_HEADS.H"
-#pragma	hdrstop
 
 #define	KeyInt		9	// The keyboard ISR number
 
@@ -30,7 +29,9 @@
 #define	MDelta		11
 
 #define	MouseInt	0x33
-#define	Mouse(x)	_AX = x,geninterrupt(MouseInt)
+// Borland: #define Mouse(x) _AX = x,geninterrupt(MouseInt), then the caller read _BX/_CX/_DX.
+// The calls are _asm blocks now (INL_GetMouseDelta, INL_GetMouseButtons, IN_MouseButtons,
+// INL_StartMouse).
 
 //
 // joystick constants
@@ -56,10 +57,10 @@ boolean			JoyPadPresent;
 
 
 // 	Global variables
-		boolean		Keyboard[NumCodes];
-		boolean		Paused;
-		char		LastASCII;
-		ScanCode	LastScan;
+volatile	boolean		Keyboard[NumCodes];		// volatile: written by INL_KeyService
+volatile	boolean		Paused;
+volatile	char		LastASCII;
+volatile	ScanCode	LastScan;
 
 		KeyboardDef	KbdDefs = {0x1d,0x38,0x47,0x48,0x49,0x4b,0x4d,0x4f,0x50,0x51};
 		JoystickDef	JoyDefs[MaxJoys];
@@ -68,7 +69,9 @@ boolean			JoyPadPresent;
 		longword	MouseDownCount;
 
 		Demo		DemoMode = demo_Off;
-		byte _seg	*DemoBuffer;
+		memptr		DemoBuffer;		// byte _seg *
+
+#define	DEMOBUF		((byte far *)MEMPTR(DemoBuffer))	// what Borland's DemoBuffer[] indexed
 		word		DemoOffset,DemoSize;
 
 /*
@@ -117,8 +120,8 @@ static	byte        far ASCIINames[] =		// Unshifted ASCII for scan codes
 
 
 static	boolean		IN_Started;
-static	boolean		CapsLock;
-static	ScanCode	CurCode,LastCode;
+static	volatile boolean	CapsLock;		// volatile: written by INL_KeyService
+static	volatile ScanCode	CurCode,LastCode;
 
 static	Direction	DirTable[] =		// Quick lookup for total direction
 					{
@@ -128,7 +131,7 @@ static	Direction	DirTable[] =		// Quick lookup for total direction
 					};
 
 static	void			(*INL_KeyHook)(void);
-static	void interrupt	(*OldKeyVect)(void);
+static	isr_t			OldKeyVect;
 
 static	char			*ParmStrings[] = {"nojoys","nomouse",nil};
 
@@ -139,7 +142,7 @@ static	char			*ParmStrings[] = {"nojoys","nomouse",nil};
 //	INL_KeyService() - Handles a keyboard interrupt (key up/down)
 //
 ///////////////////////////////////////////////////////////////////////////
-static void interrupt
+static void __interrupt __far
 INL_KeyService(void)
 {
 static	boolean	special;
@@ -170,7 +173,7 @@ static	boolean	special;
 		else			// Make code
 		{
 			LastCode = CurCode;
-			CurCode = LastScan = k;
+			LastScan = k; CurCode = k;	// not chained: volatile
 			Keyboard[k] = true;
 
 			if (special)
@@ -217,9 +220,16 @@ static	boolean	special;
 static void
 INL_GetMouseDelta(int *x,int *y)
 {
-	Mouse(MDelta);
-	*x = _CX;
-	*y = _DX;
+	int	mx,my;
+
+	_asm {
+	mov	ax,MDelta
+	int	MouseInt
+	mov	[mx],cx
+	mov	[my],dx
+	}
+	*x = mx;
+	*y = my;
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -233,8 +243,11 @@ INL_GetMouseButtons(void)
 {
 	word	buttons;
 
-	Mouse(MButtons);
-	buttons = _BX;
+	_asm {
+	mov	ax,MButtons
+	int	MouseInt
+	mov	[buttons],bx
+	}
 	return(buttons);
 }
 
@@ -257,59 +270,63 @@ IN_GetJoyAbs(word joy,word *xp,word *yp)
 	yb = 1 << ys;
 
 // Read the absolute joystick values
-asm		pushf				// Save some registers
-asm		push	si
-asm		push	di
-asm		cli					// Make sure an interrupt doesn't screw the timings
+// (one _asm block: BP is a counter only between its own push and pop, where no C variable
+// is referenced; the C labels loop/done became joyloop/joydone, "loop" being a mnemonic)
+	_asm {
+		pushf				// Save some registers
+		push	si
+		push	di
+		cli					// Make sure an interrupt doesn't screw the timings
 
 
-asm		mov		dx,0x201
-asm		in		al,dx
-asm		out		dx,al		// Clear the resistors
+		mov		dx,0x201
+		in		al,dx
+		out		dx,al		// Clear the resistors
 
-asm		mov		ah,[xb]		// Get masks into registers
-asm		mov		ch,[yb]
+		mov		ah,[xb]		// Get masks into registers
+		mov		ch,[yb]
 
-asm		xor		si,si		// Clear count registers
-asm		xor		di,di
-asm		xor		bh,bh		// Clear high byte of bx for later
+		xor		si,si		// Clear count registers
+		xor		di,di
+		xor		bh,bh		// Clear high byte of bx for later
 
-asm		push	bp			// Don't mess up stack frame
-asm		mov		bp,MaxJoyValue
+		push	bp			// Don't mess up stack frame
+		mov		bp,MaxJoyValue
 
-loop:
-asm		in		al,dx		// Get bits indicating whether all are finished
+joyloop:
+		in		al,dx		// Get bits indicating whether all are finished
 
-asm		dec		bp			// Check bounding register
-asm		jz		done		// We have a silly value - abort
+		dec		bp			// Check bounding register
+		jz		joydone		// We have a silly value - abort
 
-asm		mov		bl,al		// Duplicate the bits
-asm		and		bl,ah		// Mask off useless bits (in [xb])
-asm		add		si,bx		// Possibly increment count register
-asm		mov		cl,bl		// Save for testing later
+		mov		bl,al		// Duplicate the bits
+		and		bl,ah		// Mask off useless bits (in [xb])
+		add		si,bx		// Possibly increment count register
+		mov		cl,bl		// Save for testing later
 
-asm		mov		bl,al
-asm		and		bl,ch		// [yb]
-asm		add		di,bx
+		mov		bl,al
+		and		bl,ch		// [yb]
+		add		di,bx
 
-asm		add		cl,bl
-asm		jnz		loop 		// If both bits were 0, drop out
+		add		cl,bl
+		jnz		joyloop 	// If both bits were 0, drop out
 
-done:
-asm     pop		bp
+joydone:
+		pop		bp
 
-asm		mov		cl,[xs]		// Get the number of bits to shift
-asm		shr		si,cl		//  and shift the count that many times
+		mov		cl,[xs]		// Get the number of bits to shift
+		shr		si,cl		//  and shift the count that many times
 
-asm		mov		cl,[ys]
-asm		shr		di,cl
+		mov		cl,[ys]
+		shr		di,cl
 
-asm		mov		[x],si		// Store the values into the variables
-asm		mov		[y],di
+		mov		[x],si		// Store the values into the variables
+		mov		[y],di
 
-asm		pop		di
-asm		pop		si
-asm		popf				// Restore the registers
+		pop		di
+		pop		si
+		popf				// Restore the registers
+	}
 
 	*xp = x;
 	*yp = y;
@@ -467,7 +484,6 @@ INL_StartMouse(void)
 	}
 	return(false);
 #endif
- union REGS regs;
  unsigned char far *vector;
 
 
@@ -477,7 +493,10 @@ INL_StartMouse(void)
  if (*vector == 207)
    return false;
 
- Mouse(MReset);
+ _asm {
+	mov	ax,MReset
+	int	MouseInt
+ }
  return true;
 }
 
@@ -660,7 +679,7 @@ IN_Shutdown(void)
 //
 ///////////////////////////////////////////////////////////////////////////
 void
-IN_SetKeyHook(void (*hook)())
+IN_SetKeyHook(void (*hook)(void))
 {
 	INL_KeyHook = hook;
 }
@@ -677,7 +696,7 @@ IN_ClearKeysDown(void)
 
 	LastScan = sc_None;
 	LastASCII = key_None;
-	memset (Keyboard,0,sizeof(Keyboard));
+	memset ((void *)Keyboard,0,sizeof(Keyboard));
 }
 
 
@@ -704,12 +723,12 @@ register	KeyboardDef	*def;
 
 	if (DemoMode == demo_Playback)
 	{
-		dbyte = DemoBuffer[DemoOffset + 1];
+		dbyte = DEMOBUF[DemoOffset + 1];
 		my = (dbyte & 3) - 1;
 		mx = ((dbyte >> 2) & 3) - 1;
 		buttons = (dbyte >> 4) & 3;
 
-		if (!(--DemoBuffer[DemoOffset]))
+		if (!(--DEMOBUF[DemoOffset]))
 		{
 			DemoOffset += 2;
 			if (DemoOffset >= DemoSize)
@@ -794,20 +813,20 @@ register	KeyboardDef	*def;
 
 		if
 		(
-			(DemoBuffer[DemoOffset + 1] == dbyte)
-		&&	(DemoBuffer[DemoOffset] < 255)
+			(DEMOBUF[DemoOffset + 1] == dbyte)
+		&&	(DEMOBUF[DemoOffset] < 255)
 		)
-			(DemoBuffer[DemoOffset])++;
+			(DEMOBUF[DemoOffset])++;
 		else
 		{
-			if (DemoOffset || DemoBuffer[DemoOffset])
+			if (DemoOffset || DEMOBUF[DemoOffset])
 				DemoOffset += 2;
 
 			if (DemoOffset >= DemoSize)
 				Quit("Demo buffer overflow");
 
-			DemoBuffer[DemoOffset] = 1;
-			DemoBuffer[DemoOffset + 1] = dbyte;
+			DEMOBUF[DemoOffset] = 1;
+			DEMOBUF[DemoOffset + 1] = dbyte;
 		}
 	}
 }
@@ -958,10 +977,16 @@ boolean IN_UserInput(longword delay)
 
 byte	IN_MouseButtons (void)
 {
+	byte	buttons;
+
 	if (MousePresent)
 	{
-		Mouse(MButtons);
-		return _BX;
+		_asm {
+		mov	ax,MButtons
+		int	MouseInt
+		mov	[buttons],bl
+		}
+		return buttons;
 	}
 	else
 		return 0;

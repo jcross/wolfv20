@@ -8,7 +8,7 @@
 #ifndef	__ID_SD__
 #define	__ID_SD__
 
-void	alOut(byte n,byte b);
+void	__cdecl alOut(byte n,byte b);	// called from ID_SD_A.ASM
 
 #ifdef	__DEBUG__
 #define	__DEBUG_SoundMgr__
@@ -190,14 +190,14 @@ typedef	struct
 extern	boolean		AdLibPresent,
 					SoundSourcePresent,
 					SoundBlasterPresent,
-					NeedsMusic,					// For Caching Mgr
-					SoundPositioned;
+					NeedsMusic;					// For Caching Mgr
+extern	volatile boolean	SoundPositioned;
 extern	SDMode		SoundMode;
 extern	SDSMode		DigiMode;
 extern	SMMode		MusicMode;
-extern	boolean		DigiPlaying;
+extern	volatile boolean	DigiPlaying;
 extern	int			DigiMap[];
-extern	longword	TimeCount;					// Global time in ticks
+extern	volatile longword	TimeCount;			// Global time in ticks (written by the timer ISR)
 
 // Function prototypes
 extern	void	SD_Startup(void),

@@ -66,7 +66,11 @@
 
 #define	STR_LEFT	"Left"
 #define	STR_RIGHT	"Right"
+#ifdef SPEAR10
+#define	STR_FRWD	"Fwrd"		// Spear v1.0's spelling (gamesrc-ver-recreation)
+#else
 #define	STR_FRWD	"Frwd"
+#endif
 #define	STR_BKWD	"Bkwrd"
 #define	STR_THINK	"Thinking"
 
@@ -107,4 +111,3 @@
 #define STR_SAVECHT4	"play anyway...."
 
 #define	STR_SEEAGAIN	"Let's see that again!"
-

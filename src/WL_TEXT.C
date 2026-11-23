@@ -1,7 +1,6 @@
 // WL_TEXT.C
 
 #include "WL_DEF.H"
-#pragma	hdrstop
 
 /*
 =============================================================================
@@ -244,8 +243,8 @@ void HandleCommand (void)
 	case 'G':		// ^Gyyy,xxx,ppp draws graphic
 		ParsePicCommand ();
 		VWB_DrawPic (picx&~7,picy,picnum);
-		picwidth = pictable[picnum-STARTPICS].width;
-		picheight = pictable[picnum-STARTPICS].height;
+		picwidth = ((pictabletype far *)MEMPTR(pictable))[picnum-STARTPICS].width;
+		picheight = ((pictabletype far *)MEMPTR(pictable))[picnum-STARTPICS].height;
 		//
 		// adjust margins
 		//
@@ -767,11 +766,11 @@ void HelpScreens (void)
 #ifdef ARTSEXTERN
 	artnum = helpextern;
 	CA_CacheGrChunk (artnum);
-	text = (char _seg *)grsegs[artnum];
+	text = MEMPTR(grsegs[artnum]);
 	MM_SetLock (&grsegs[artnum], true);
 #else
 	CA_LoadFile (helpfilename,&layout);
-	text = (char _seg *)layout;
+	text = MEMPTR(layout);
 	MM_SetLock (&layout, true);
 #endif
 
@@ -816,7 +815,7 @@ void EndText (void)
 	SETFONTCOLOR(0,15);
 	IN_ClearKeysDown();
 	if (MousePresent)
-		Mouse(MDelta);	// Clear accumulated mouse movement
+		WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 
 	FreeMusic ();
 	CA_DownLevel ();
@@ -828,12 +827,12 @@ void EndText (void)
 #ifdef ARTSEXTERN
 	artnum = endextern+gamestate.episode;
 	CA_CacheGrChunk (artnum);
-	text = (char _seg *)grsegs[artnum];
+	text = MEMPTR(grsegs[artnum]);
 	MM_SetLock (&grsegs[artnum], true);
 #else
 	endfilename[6] = '1'+gamestate.episode;
 	CA_LoadFile (endfilename,&layout);
-	text = (char _seg *)layout;
+	text = MEMPTR(layout);
 	MM_SetLock (&layout, true);
 #endif
 
@@ -850,7 +849,7 @@ void EndText (void)
 	SETFONTCOLOR(0,15);
 	IN_ClearKeysDown();
 	if (MousePresent)
-		Mouse(MDelta);	// Clear accumulated mouse movement
+		WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 
 	FreeMusic ();
 	CA_DownLevel ();

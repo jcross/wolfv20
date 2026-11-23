@@ -15,10 +15,27 @@ loaded into the data segment
 */
 
 #include "ID_HEADS.H"
-#pragma hdrstop
 
-#pragma warn -pro
-#pragma warn -use
+// W200 "referenced but never assigned": the compiler does not see the stores
+// that _asm blocks make to locals
+#pragma disable_message(200)
+
+// Borland errno.h value; Watcom has no EINVFMT (nothing reads errno back)
+#ifndef EINVFMT
+#define EINVFMT	11
+#endif
+
+// Borland normalised the result of every huge pointer operation (offset 0-15,
+// e.g. CAL_HuffExpand's "source++; source--;"), and the asm below depends on
+// it: its loops renormalise DS:SI and ES:DI whenever the offset reaches 16,
+// and CA_RLEWexpand stops at a normalised end pointer. Watcom's huge arithmetic
+// keeps 64K segments and does not normalise, so it is done explicitly.
+#define HUGE_NORM(p)	((void __huge *)MK_FP(FP_SEG(p)+(FP_OFF(p)>>4),FP_OFF(p)&15))
+
+// The cache's segment pointers, as far pointers (Borland used them directly)
+#define GRSTARTS		((byte far *)MEMPTR(grstarts))
+#define AUDIOSTARTS		((long far *)MEMPTR(audiostarts))
+#define TINF			((mapfiletype far *)MEMPTR(tinf))
 
 #define THREEBYTEGRSTARTS
 
@@ -52,13 +69,13 @@ typedef struct
 =============================================================================
 */
 
-byte 		_seg	*tinf;
+memptr		tinf;						// byte _seg *
 int			mapon;
 
-unsigned	_seg	*mapsegs[MAPPLANES];
-maptype		_seg	*mapheaderseg[NUMMAPS];
-byte		_seg	*audiosegs[NUMSNDCHUNKS];
-void		_seg	*grsegs[NUMCHUNKS];
+memptr		mapsegs[MAPPLANES];			// unsigned _seg *
+memptr		mapheaderseg[NUMMAPS];		// maptype _seg *
+memptr		audiosegs[NUMSNDCHUNKS];	// byte _seg *
+memptr		grsegs[NUMCHUNKS];			// void _seg *
 
 byte		far	grneeded[NUMCHUNKS];
 byte		ca_levelbit,ca_levelnum;
@@ -96,8 +113,8 @@ char extension[5],	// Need a string, not constant to change cache files
 
 void CA_CannotOpen(char *string);
 
-long		_seg *grstarts;	// array of offsets in egagraph, -1 for sparse
-long		_seg *audiostarts;	// array of offsets in audio / audiot
+memptr		grstarts;	// long _seg *: array of offsets in egagraph, -1 for sparse
+memptr		audiostarts;	// long _seg *: array of offsets in audio / audiot
 
 #ifdef GRHEADERLINKED
 huffnode	*grhuffman;
@@ -136,7 +153,7 @@ long GRFILEPOS(int c)
 
 	offset = c*3;
 
-	value = *(long far *)(((byte far *)grstarts)+offset);
+	value = *(long far *)(GRSTARTS+offset);
 
 	value &= 0x00ffffffl;
 
@@ -144,10 +161,10 @@ long GRFILEPOS(int c)
 		value = -1;
 
 	return value;
-};
+}
 #else
 #define FILEPOSSIZE	4
-#define	GRFILEPOS(c) (grstarts[c])
+#define	GRFILEPOS(c) (((long far *)MEMPTR(grstarts))[c])
 #endif
 
 /*
@@ -212,26 +229,37 @@ void CAL_GetGrChunkLength (int chunk)
 
 boolean CA_FarRead (int handle, byte far *dest, long length)
 {
+	unsigned	result;
+	int			failed;
+
 	if (length>0xffffl)
 		Quit ("CA_FarRead doesn't support 64K reads yet!");
 
-asm		push	ds
-asm		mov	bx,[handle]
-asm		mov	cx,[WORD PTR length]
-asm		mov	dx,[WORD PTR dest]
-asm		mov	ds,[WORD PTR dest+2]
-asm		mov	ah,0x3f				// READ w/handle
-asm		int	21h
-asm		pop	ds
-asm		jnc	good
-	errno = _AX;
-	return	false;
-good:
-asm		cmp	ax,[WORD PTR length]
-asm		je	done
-	errno = EINVFMT;			// user manager knows this is bad read
-	return	false;
-done:
+	_asm {
+		mov	failed,0
+		push	ds
+		mov	bx,handle
+		mov	cx,word ptr length
+		mov	dx,word ptr dest
+		mov	ds,word ptr dest+2
+		mov	ah,0x3f				// READ w/handle
+		int	0x21
+		pop	ds
+		mov	result,ax
+		jnc	good
+		mov	failed,1
+	good:
+	}
+	if (failed)
+	{
+		errno = result;
+		return	false;
+	}
+	if (result != (unsigned)length)
+	{
+		errno = EINVFMT;			// user manager knows this is bad read
+		return	false;
+	}
 	return	true;
 }
 
@@ -248,27 +276,37 @@ done:
 
 boolean CA_FarWrite (int handle, byte far *source, long length)
 {
+	unsigned	result;
+	int			failed;
+
 	if (length>0xffffl)
 		Quit ("CA_FarWrite doesn't support 64K reads yet!");
 
-asm		push	ds
-asm		mov	bx,[handle]
-asm		mov	cx,[WORD PTR length]
-asm		mov	dx,[WORD PTR source]
-asm		mov	ds,[WORD PTR source+2]
-asm		mov	ah,0x40			// WRITE w/handle
-asm		int	21h
-asm		pop	ds
-asm		jnc	good
-	errno = _AX;
-	return	false;
-good:
-asm		cmp	ax,[WORD PTR length]
-asm		je	done
-	errno = ENOMEM;				// user manager knows this is bad write
-	return	false;
-
-done:
+	_asm {
+		mov	failed,0
+		push	ds
+		mov	bx,handle
+		mov	cx,word ptr length
+		mov	dx,word ptr source
+		mov	ds,word ptr source+2
+		mov	ah,0x40			// WRITE w/handle
+		int	0x21
+		pop	ds
+		mov	result,ax
+		jnc	good
+		mov	failed,1
+	good:
+	}
+	if (failed)
+	{
+		errno = result;
+		return	false;
+	}
+	if (result != (unsigned)length)
+	{
+		errno = ENOMEM;				// user manager knows this is bad write
+		return	false;
+	}
 	return	true;
 }
 
@@ -292,7 +330,7 @@ boolean CA_ReadFile (char *filename, memptr *ptr)
 		return false;
 
 	size = filelength (handle);
-	if (!CA_FarRead (handle,*ptr,size))
+	if (!CA_FarRead (handle,MEMPTR(*ptr),size))
 	{
 		close (handle);
 		return false;
@@ -354,7 +392,7 @@ boolean CA_LoadFile (char *filename, memptr *ptr)
 
 	size = filelength (handle);
 	MM_GetPtr (ptr,size);
-	if (!CA_FarRead (handle,*ptr,size))
+	if (!CA_FarRead (handle,MEMPTR(*ptr),size))
 	{
 		close (handle);
 		return false;
@@ -426,17 +464,13 @@ void CAL_HuffExpand (byte huge *source, byte huge *dest,
 
   headptr = hufftable+254;	// head node is allways node 254
 
-  source++;	// normalize
-  source--;
-  dest++;
-  dest--;
+  source = HUGE_NORM(source);	// "source++; source--;": Borland's normalize
+  dest = HUGE_NORM(dest);
 
   if (screenhack)
   {
 	mapmask = 1;
-asm	mov	dx,SC_INDEX
-asm	mov	ax,SC_MAPMASK + 256
-asm	out	dx,ax
+	outpw(SC_INDEX,SC_MAPMASK + 256);
 	length >>= 2;
   }
 
@@ -451,6 +485,10 @@ asm	out	dx,ax
 // es:di dest
 // ss:bx node pointer
 //
+// The locals are BP-relative (SS), so they stay reachable while DS is the
+// source segment. DS is restored at the end of each block (Borland restored it
+// once, after the if/else).
+//
 
 	if (length <0xfff0)
 	{
@@ -459,67 +497,71 @@ asm	out	dx,ax
 // expand less than 64k of data
 //--------------------------
 
-asm mov	bx,[headptr]
+	_asm {
+		mov	bx,headptr
 
-asm	mov	si,[sourceoff]
-asm	mov	di,[destoff]
-asm	mov	es,[destseg]
-asm	mov	ds,[sourceseg]
-asm	mov	ax,[endoff]
+		mov	si,sourceoff
+		mov	di,destoff
+		mov	es,destseg
+		mov	ds,sourceseg
+		mov	ax,endoff
 
-asm	mov	ch,[si]				// load first byte
-asm	inc	si
-asm	mov	cl,1
+		mov	ch,[si]				// load first byte
+		inc	si
+		mov	cl,1
 
-expandshort:
-asm	test	ch,cl			// bit set?
-asm	jnz	bit1short
-asm	mov	dx,[ss:bx]			// take bit0 path from node
-asm	shl	cl,1				// advance to next bit position
-asm	jc	newbyteshort
-asm	jnc	sourceupshort
+	expandshort:
+		test	ch,cl			// bit set?
+		jnz	bit1short
+		mov	dx,ss:[bx]			// take bit0 path from node
+		shl	cl,1				// advance to next bit position
+		jc	newbyteshort
+		jnc	sourceupshort
 
-bit1short:
-asm	mov	dx,[ss:bx+2]		// take bit1 path
-asm	shl	cl,1				// advance to next bit position
-asm	jnc	sourceupshort
+	bit1short:
+		mov	dx,ss:[bx+2]		// take bit1 path
+		shl	cl,1				// advance to next bit position
+		jnc	sourceupshort
 
-newbyteshort:
-asm	mov	ch,[si]				// load next byte
-asm	inc	si
-asm	mov	cl,1				// back to first bit
+	newbyteshort:
+		mov	ch,[si]				// load next byte
+		inc	si
+		mov	cl,1				// back to first bit
 
-sourceupshort:
-asm	or	dh,dh				// if dx<256 its a byte, else move node
-asm	jz	storebyteshort
-asm	mov	bx,dx				// next node = (huffnode *)code
-asm	jmp	expandshort
+	sourceupshort:
+		or	dh,dh				// if dx<256 its a byte, else move node
+		jz	storebyteshort
+		mov	bx,dx				// next node = (huffnode *)code
+		jmp	expandshort
 
-storebyteshort:
-asm	mov	[es:di],dl
-asm	inc	di					// write a decopmpressed byte out
-asm	mov	bx,[headptr]		// back to the head node for next bit
+	storebyteshort:
+		mov	es:[di],dl
+		inc	di					// write a decopmpressed byte out
+		mov	bx,headptr			// back to the head node for next bit
 
-asm	cmp	di,ax				// done?
-asm	jne	expandshort
+		cmp	di,ax				// done?
+		jne	expandshort
 
 //
 // perform screenhack if needed
 //
-asm	test	[screenhack],1
-asm	jz	notscreen
-asm	shl	[mapmask],1
-asm	mov	ah,[mapmask]
-asm	cmp	ah,16
-asm	je	notscreen			// all four planes done
-asm	mov	dx,SC_INDEX
-asm	mov	al,SC_MAPMASK
-asm	out	dx,ax
-asm	mov	di,[destoff]
-asm	mov	ax,[endoff]
-asm	jmp	expandshort
+		test	byte ptr screenhack,1
+		jz	notscreen
+		shl	mapmask,1
+		mov	ah,mapmask
+		cmp	ah,16
+		je	notscreen			// all four planes done
+		mov	dx,SC_INDEX
+		mov	al,SC_MAPMASK
+		out	dx,ax
+		mov	di,destoff
+		mov	ax,endoff
+		jmp	expandshort
 
-notscreen:;
+	notscreen:
+		mov	ax,ss
+		mov	ds,ax
+	}
 	}
 	else
 	{
@@ -530,66 +572,67 @@ notscreen:;
 
   length--;
 
-asm mov	bx,[headptr]
-asm	mov	cl,1
+	_asm {
+		mov	bx,headptr
+		mov	cl,1
 
-asm	mov	si,[sourceoff]
-asm	mov	di,[destoff]
-asm	mov	es,[destseg]
-asm	mov	ds,[sourceseg]
+		mov	si,sourceoff
+		mov	di,destoff
+		mov	es,destseg
+		mov	ds,sourceseg
 
-asm	lodsb			// load first byte
+		lodsb			// load first byte
 
-expand:
-asm	test	al,cl		// bit set?
-asm	jnz	bit1
-asm	mov	dx,[ss:bx]	// take bit0 path from node
-asm	jmp	gotcode
-bit1:
-asm	mov	dx,[ss:bx+2]	// take bit1 path
+	expand:
+		test	al,cl		// bit set?
+		jnz	bit1
+		mov	dx,ss:[bx]	// take bit0 path from node
+		jmp	gotcode
+	bit1:
+		mov	dx,ss:[bx+2]	// take bit1 path
 
-gotcode:
-asm	shl	cl,1		// advance to next bit position
-asm	jnc	sourceup
-asm	lodsb
-asm	cmp	si,0x10		// normalize ds:si
-asm  	jb	sinorm
-asm	mov	cx,ds
-asm	inc	cx
-asm	mov	ds,cx
-asm	xor	si,si
-sinorm:
-asm	mov	cl,1		// back to first bit
+	gotcode:
+		shl	cl,1		// advance to next bit position
+		jnc	sourceup
+		lodsb
+		cmp	si,0x10		// normalize ds:si
+		jb	sinorm
+		mov	cx,ds
+		inc	cx
+		mov	ds,cx
+		xor	si,si
+	sinorm:
+		mov	cl,1		// back to first bit
 
-sourceup:
-asm	or	dh,dh		// if dx<256 its a byte, else move node
-asm	jz	storebyte
-asm	mov	bx,dx		// next node = (huffnode *)code
-asm	jmp	expand
+	sourceup:
+		or	dh,dh		// if dx<256 its a byte, else move node
+		jz	storebyte
+		mov	bx,dx		// next node = (huffnode *)code
+		jmp	expand
 
-storebyte:
-asm	mov	[es:di],dl
-asm	inc	di		// write a decopmpressed byte out
-asm	mov	bx,[headptr]	// back to the head node for next bit
+	storebyte:
+		mov	es:[di],dl
+		inc	di		// write a decopmpressed byte out
+		mov	bx,headptr	// back to the head node for next bit
 
-asm	cmp	di,0x10		// normalize es:di
-asm  	jb	dinorm
-asm	mov	dx,es
-asm	inc	dx
-asm	mov	es,dx
-asm	xor	di,di
-dinorm:
+		cmp	di,0x10		// normalize es:di
+		jb	dinorm
+		mov	dx,es
+		inc	dx
+		mov	es,dx
+		xor	di,di
+	dinorm:
 
-asm	sub	[WORD PTR ss:length],1
-asm	jnc	expand
-asm  	dec	[WORD PTR ss:length+2]
-asm	jns	expand		// when length = ffff ffff, done
+		sub	word ptr ss:length,1
+		jnc	expand
+		dec	word ptr ss:length+2
+		jns	expand		// when length = ffff ffff, done
 
+		mov	ax,ss
+		mov	ds,ax
 	}
 
-asm	mov	ax,ss
-asm	mov	ds,ax
-
+	}
 }
 
 
@@ -625,13 +668,15 @@ void CAL_CarmackExpand (unsigned far *source, unsigned far *dest, unsigned lengt
 			count = ch&0xff;
 			if (!count)
 			{				// have to insert a word containing the tag byte
-				ch |= *((unsigned char far *)inptr)++;
+				ch |= *(byte far *)inptr;		// Borland: *((unsigned char far *)inptr)++
+				inptr = (unsigned far *)((byte far *)inptr + 1);
 				*outptr++ = ch;
 				length--;
 			}
 			else
 			{
-				offset = *((unsigned char far *)inptr)++;
+				offset = *(byte far *)inptr;	// Borland: *((unsigned char far *)inptr)++
+				inptr = (unsigned far *)((byte far *)inptr + 1);
 				copyptr = outptr - offset;
 				length -= count;
 				while (count--)
@@ -643,7 +688,8 @@ void CAL_CarmackExpand (unsigned far *source, unsigned far *dest, unsigned lengt
 			count = ch&0xff;
 			if (!count)
 			{				// have to insert a word containing the tag byte
-				ch |= *((unsigned char far *)inptr)++;
+				ch |= *(byte far *)inptr;		// Borland: *((unsigned char far *)inptr)++
+				inptr = (unsigned far *)((byte far *)inptr + 1);
 				*outptr++ = ch;
 				length --;
 			}
@@ -764,7 +810,7 @@ void CA_RLEWexpand (unsigned huge *source, unsigned huge *dest,long length,
   } while (dest<end);
 #endif
 
-  end = dest + (length)/2;
+  end = HUGE_NORM(dest + (length)/2);	// Borland's huge add normalised it
   sourceseg = FP_SEG(source);
   sourceoff = FP_OFF(source);
   destseg = FP_SEG(dest);
@@ -782,61 +828,62 @@ void CA_RLEWexpand (unsigned huge *source, unsigned huge *dest,long length,
 // NOTE: A repeat count that produces 0xfff0 bytes can blow this!
 //
 
-asm	mov	bx,rlewtag
-asm	mov	si,sourceoff
-asm	mov	di,destoff
-asm	mov	es,destseg
-asm	mov	ds,sourceseg
+	_asm {
+		mov	bx,rlewtag
+		mov	si,sourceoff
+		mov	di,destoff
+		mov	es,destseg
+		mov	ds,sourceseg
 
-expand:
-asm	lodsw
-asm	cmp	ax,bx
-asm	je	repeat
-asm	stosw
-asm	jmp	next
+	expand:
+		lodsw
+		cmp	ax,bx
+		je	repeat
+		stosw
+		jmp	next
 
-repeat:
-asm	lodsw
-asm	mov	cx,ax		// repeat count
-asm	lodsw			// repeat value
-asm	rep stosw
+	repeat:
+		lodsw
+		mov	cx,ax		// repeat count
+		lodsw			// repeat value
+		rep stosw
 
-next:
+	next:
 
-asm	cmp	si,0x10		// normalize ds:si
-asm  	jb	sinorm
-asm	mov	ax,si
-asm	shr	ax,1
-asm	shr	ax,1
-asm	shr	ax,1
-asm	shr	ax,1
-asm	mov	dx,ds
-asm	add	dx,ax
-asm	mov	ds,dx
-asm	and	si,0xf
-sinorm:
-asm	cmp	di,0x10		// normalize es:di
-asm  	jb	dinorm
-asm	mov	ax,di
-asm	shr	ax,1
-asm	shr	ax,1
-asm	shr	ax,1
-asm	shr	ax,1
-asm	mov	dx,es
-asm	add	dx,ax
-asm	mov	es,dx
-asm	and	di,0xf
-dinorm:
+		cmp	si,0x10		// normalize ds:si
+		jb	sinorm
+		mov	ax,si
+		shr	ax,1
+		shr	ax,1
+		shr	ax,1
+		shr	ax,1
+		mov	dx,ds
+		add	dx,ax
+		mov	ds,dx
+		and	si,0xf
+	sinorm:
+		cmp	di,0x10		// normalize es:di
+		jb	dinorm
+		mov	ax,di
+		shr	ax,1
+		shr	ax,1
+		shr	ax,1
+		shr	ax,1
+		mov	dx,es
+		add	dx,ax
+		mov	es,dx
+		and	di,0xf
+	dinorm:
 
-asm	cmp     di,ss:endoff
-asm	jne	expand
-asm	mov	ax,es
-asm	cmp	ax,ss:endseg
-asm	jb	expand
+		cmp     di,ss:endoff
+		jne	expand
+		mov	ax,es
+		cmp	ax,ss:endseg
+		jb	expand
 
-asm	mov	ax,ss
-asm	mov	ds,ax
-
+		mov	ax,ss
+		mov	ds,ax
+	}
 }
 
 
@@ -867,7 +914,7 @@ void CAL_SetupGrFile (void)
 #ifdef GRHEADERLINKED
 
 	grhuffman = (huffnode *)&EGAdict;
-	grstarts = (long _seg *)FP_SEG(&EGAhead);
+	grstarts = FP_SEG(&EGAhead);
 
 	CAL_OptimizeNodes (grhuffman);
 
@@ -890,7 +937,7 @@ void CAL_SetupGrFile (void)
 //
 // load the data offsets from ???head.ext
 //
-	MM_GetPtr (&(memptr)grstarts,(NUMCHUNKS+1)*FILEPOSSIZE);
+	MM_GetPtr (&grstarts,(NUMCHUNKS+1)*FILEPOSSIZE);
 
 	strcpy(fname,gheadname);
 	strcat(fname,extension);
@@ -899,7 +946,7 @@ void CAL_SetupGrFile (void)
 		 O_RDONLY | O_BINARY, S_IREAD)) == -1)
 		CA_CannotOpen(fname);
 
-	CA_FarRead(handle, (memptr)grstarts, (NUMCHUNKS+1)*FILEPOSSIZE);
+	CA_FarRead(handle, MEMPTR(grstarts), (NUMCHUNKS+1)*FILEPOSSIZE);
 
 	close(handle);
 
@@ -920,11 +967,11 @@ void CAL_SetupGrFile (void)
 //
 // load the pic and sprite headers into the arrays in the data segment
 //
-	MM_GetPtr(&(memptr)pictable,NUMPICS*sizeof(pictabletype));
+	MM_GetPtr(&pictable,NUMPICS*sizeof(pictabletype));
 	CAL_GetGrChunkLength(STRUCTPIC);		// position file pointer
 	MM_GetPtr(&compseg,chunkcomplen);
-	CA_FarRead (grhandle,compseg,chunkcomplen);
-	CAL_HuffExpand (compseg, (byte huge *)pictable,NUMPICS*sizeof(pictabletype),grhuffman,false);
+	CA_FarRead (grhandle,MEMPTR(compseg),chunkcomplen);
+	CAL_HuffExpand (MEMPTR(compseg), MEMPTR(pictable),NUMPICS*sizeof(pictabletype),grhuffman,false);
 	MM_FreePtr(&compseg);
 }
 
@@ -958,12 +1005,12 @@ void CAL_SetupMapFile (void)
 		CA_CannotOpen(fname);
 
 	length = filelength(handle);
-	MM_GetPtr (&(memptr)tinf,length);
-	CA_FarRead(handle, tinf, length);
+	MM_GetPtr (&tinf,length);
+	CA_FarRead(handle, MEMPTR(tinf), length);
 	close(handle);
 #else
 
-	tinf = (byte _seg *)FP_SEG(&maphead);
+	tinf = FP_SEG(&maphead);
 
 #endif
 
@@ -991,14 +1038,14 @@ void CAL_SetupMapFile (void)
 //
 	for (i=0;i<NUMMAPS;i++)
 	{
-		pos = ((mapfiletype	_seg *)tinf)->headeroffsets[i];
+		pos = TINF->headeroffsets[i];
 		if (pos<0)						// $FFFFFFFF start is a sparse map
 			continue;
 
-		MM_GetPtr(&(memptr)mapheaderseg[i],sizeof(maptype));
-		MM_SetLock(&(memptr)mapheaderseg[i],true);
+		MM_GetPtr(&mapheaderseg[i],sizeof(maptype));
+		MM_SetLock(&mapheaderseg[i],true);
 		lseek(maphandle,pos,SEEK_SET);
-		CA_FarRead (maphandle,(memptr)mapheaderseg[i],sizeof(maptype));
+		CA_FarRead (maphandle,MEMPTR(mapheaderseg[i]),sizeof(maptype));
 	}
 
 //
@@ -1006,8 +1053,8 @@ void CAL_SetupMapFile (void)
 //
 	for (i=0;i<MAPPLANES;i++)
 	{
-		MM_GetPtr (&(memptr)mapsegs[i],64*64*2);
-		MM_SetLock (&(memptr)mapsegs[i],true);
+		MM_GetPtr (&mapsegs[i],64*64*2);
+		MM_SetLock (&mapsegs[i],true);
 	}
 }
 
@@ -1041,13 +1088,13 @@ void CAL_SetupAudioFile (void)
 		CA_CannotOpen(fname);
 
 	length = filelength(handle);
-	MM_GetPtr (&(memptr)audiostarts,length);
-	CA_FarRead(handle, (byte far *)audiostarts, length);
+	MM_GetPtr (&audiostarts,length);
+	CA_FarRead(handle, MEMPTR(audiostarts), length);
 	close(handle);
 #else
 	audiohuffman = (huffnode *)&audiodict;
 	CAL_OptimizeNodes (audiohuffman);
-	audiostarts = (long _seg *)FP_SEG(&audiohead);
+	audiostarts = FP_SEG(&audiohead);
 #endif
 
 //
@@ -1142,7 +1189,7 @@ void CA_CacheAudioChunk (int chunk)
 
 	if (audiosegs[chunk])
 	{
-		MM_SetPurge (&(memptr)audiosegs[chunk],0);
+		MM_SetPurge (&audiosegs[chunk],0);
 		return;							// allready in memory
 	}
 
@@ -1150,25 +1197,25 @@ void CA_CacheAudioChunk (int chunk)
 // load the chunk into a buffer, either the miscbuffer if it fits, or allocate
 // a larger buffer
 //
-	pos = audiostarts[chunk];
-	compressed = audiostarts[chunk+1]-pos;
+	pos = AUDIOSTARTS[chunk];
+	compressed = AUDIOSTARTS[chunk+1]-pos;
 
 	lseek(audiohandle,pos,SEEK_SET);
 
 #ifndef AUDIOHEADERLINKED
 
-	MM_GetPtr (&(memptr)audiosegs[chunk],compressed);
+	MM_GetPtr (&audiosegs[chunk],compressed);
 	if (mmerror)
 		return;
 
-	CA_FarRead(audiohandle,audiosegs[chunk],compressed);
+	CA_FarRead(audiohandle,MEMPTR(audiosegs[chunk]),compressed);
 
 #else
 
 	if (compressed<=BUFFERSIZE)
 	{
-		CA_FarRead(audiohandle,bufferseg,compressed);
-		source = bufferseg;
+		CA_FarRead(audiohandle,MEMPTR(bufferseg),compressed);
+		source = MEMPTR(bufferseg);
 	}
 	else
 	{
@@ -1176,16 +1223,16 @@ void CA_CacheAudioChunk (int chunk)
 		if (mmerror)
 			return;
 		MM_SetLock (&bigbufferseg,true);
-		CA_FarRead(audiohandle,bigbufferseg,compressed);
-		source = bigbufferseg;
+		CA_FarRead(audiohandle,MEMPTR(bigbufferseg),compressed);
+		source = MEMPTR(bigbufferseg);
 	}
 
 	expanded = *(long far *)source;
 	source += 4;			// skip over length
-	MM_GetPtr (&(memptr)audiosegs[chunk],expanded);
+	MM_GetPtr (&audiosegs[chunk],expanded);
 	if (mmerror)
 		goto done;
-	CAL_HuffExpand (source,audiosegs[chunk],expanded,audiohuffman,false);
+	CAL_HuffExpand (source,MEMPTR(audiosegs[chunk]),expanded,audiohuffman,false);
 
 done:
 	if (compressed>BUFFERSIZE)
@@ -1223,7 +1270,7 @@ void CA_LoadAllSounds (void)
 
 	for (i=0;i<NUMSOUNDS;i++,start++)
 		if (audiosegs[start])
-			MM_SetPurge (&(memptr)audiosegs[start],3);		// make purgable
+			MM_SetPurge (&audiosegs[start],3);		// make purgable
 
 cachein:
 
@@ -1301,7 +1348,7 @@ void CAL_ExpandGrChunk (int chunk, byte far *source)
 	MM_GetPtr (&grsegs[chunk],expanded);
 	if (mmerror)
 		return;
-	CAL_HuffExpand (source,grsegs[chunk],expanded,grhuffman,false);
+	CAL_HuffExpand (source,MEMPTR(grsegs[chunk]),expanded,grhuffman,false);
 }
 
 
@@ -1347,15 +1394,15 @@ void CA_CacheGrChunk (int chunk)
 
 	if (compressed<=BUFFERSIZE)
 	{
-		CA_FarRead(grhandle,bufferseg,compressed);
-		source = bufferseg;
+		CA_FarRead(grhandle,MEMPTR(bufferseg),compressed);
+		source = MEMPTR(bufferseg);
 	}
 	else
 	{
 		MM_GetPtr(&bigbufferseg,compressed);
 		MM_SetLock (&bigbufferseg,true);
-		CA_FarRead(grhandle,bigbufferseg,compressed);
-		source = bigbufferseg;
+		CA_FarRead(grhandle,MEMPTR(bigbufferseg),compressed);
+		source = MEMPTR(bigbufferseg);
 	}
 
 	CAL_ExpandGrChunk (chunk,source);
@@ -1398,8 +1445,8 @@ void CA_CacheScreen (int chunk)
 
 	MM_GetPtr(&bigbufferseg,compressed);
 	MM_SetLock (&bigbufferseg,true);
-	CA_FarRead(grhandle,bigbufferseg,compressed);
-	source = bigbufferseg;
+	CA_FarRead(grhandle,MEMPTR(bigbufferseg),compressed);
+	source = MEMPTR(bigbufferseg);
 
 	expanded = *(long far *)source;
 	source += 4;			// skip over length
@@ -1446,19 +1493,19 @@ void CA_CacheMap (int mapnum)
 
 	for (plane = 0; plane<MAPPLANES; plane++)
 	{
-		pos = mapheaderseg[mapnum]->planestart[plane];
-		compressed = mapheaderseg[mapnum]->planelength[plane];
+		pos = ((maptype far *)MEMPTR(mapheaderseg[mapnum]))->planestart[plane];
+		compressed = ((maptype far *)MEMPTR(mapheaderseg[mapnum]))->planelength[plane];
 
-		dest = &(memptr)mapsegs[plane];
+		dest = &mapsegs[plane];
 
 		lseek(maphandle,pos,SEEK_SET);
 		if (compressed<=BUFFERSIZE)
-			source = bufferseg;
+			source = MEMPTR(bufferseg);
 		else
 		{
 			MM_GetPtr(&bigbufferseg,compressed);
 			MM_SetLock (&bigbufferseg,true);
-			source = bigbufferseg;
+			source = MEMPTR(bigbufferseg);
 		}
 
 		CA_FarRead(maphandle,(byte far *)source,compressed);
@@ -1472,17 +1519,17 @@ void CA_CacheMap (int mapnum)
 		expanded = *source;
 		source++;
 		MM_GetPtr (&buffer2seg,expanded);
-		CAL_CarmackExpand (source, (unsigned far *)buffer2seg,expanded);
-		CA_RLEWexpand (((unsigned far *)buffer2seg)+1,*dest,size,
-		((mapfiletype _seg *)tinf)->RLEWtag);
+		CAL_CarmackExpand (source, (unsigned far *)MEMPTR(buffer2seg),expanded);
+		CA_RLEWexpand (((unsigned far *)MEMPTR(buffer2seg))+1,MEMPTR(*dest),size,
+		TINF->RLEWtag);
 		MM_FreePtr (&buffer2seg);
 
 #else
 		//
 		// unRLEW, skipping expanded length
 		//
-		CA_RLEWexpand (source+1, *dest,size,
-		((mapfiletype _seg *)tinf)->RLEWtag);
+		CA_RLEWexpand (source+1, MEMPTR(*dest),size,
+		TINF->RLEWtag);
 #endif
 
 		if (compressed>BUFFERSIZE)
@@ -1512,7 +1559,7 @@ void CA_UpLevel (void)
 
 	for (i=0;i<NUMCHUNKS;i++)
 		if (grsegs[i])
-			MM_SetPurge (&(memptr)grsegs[i],3);
+			MM_SetPurge (&grsegs[i],3);
 	ca_levelbit<<=1;
 	ca_levelnum++;
 }
@@ -1603,7 +1650,7 @@ void CA_SetGrPurge (void)
 
 	for (i=0;i<NUMCHUNKS;i++)
 		if (grsegs[i])
-			MM_SetPurge (&(memptr)grsegs[i],3);
+			MM_SetPurge (&grsegs[i],3);
 }
 
 
@@ -1628,7 +1675,7 @@ void CA_SetAllPurge (void)
 //
 	for (i=0;i<NUMSNDCHUNKS;i++)
 		if (audiosegs[i])
-			MM_SetPurge (&(memptr)audiosegs[i],3);
+			MM_SetPurge (&audiosegs[i],3);
 
 //
 // free graphics
@@ -1703,7 +1750,7 @@ void CA_CacheMarks (void)
 				&& bufferend>= endpos)
 				{
 				// data is allready in buffer
-					source = (byte _seg *)bufferseg+(pos-bufferstart);
+					source = (byte far *)MEMPTR(bufferseg)+(pos-bufferstart);
 				}
 				else
 				{
@@ -1729,10 +1776,10 @@ void CA_CacheMarks (void)
 					}
 
 					lseek(grhandle,pos,SEEK_SET);
-					CA_FarRead(grhandle,bufferseg,endpos-pos);
+					CA_FarRead(grhandle,MEMPTR(bufferseg),endpos-pos);
 					bufferstart = pos;
 					bufferend = endpos;
-					source = bufferseg;
+					source = MEMPTR(bufferseg);
 				}
 			}
 			else
@@ -1743,8 +1790,8 @@ void CA_CacheMarks (void)
 					return;
 				MM_SetLock (&bigbufferseg,true);
 				lseek(grhandle,pos,SEEK_SET);
-				CA_FarRead(grhandle,bigbufferseg,compressed);
-				source = bigbufferseg;
+				CA_FarRead(grhandle,MEMPTR(bigbufferseg),compressed);
+				source = MEMPTR(bigbufferseg);
 			}
 
 			CAL_ExpandGrChunk (i,source);

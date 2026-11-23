@@ -4,8 +4,7 @@
 // by John Romero (C) 1992 Id Software, Inc.
 //
 ////////////////////////////////////////////////////////////////////
-#include "wl_def.h"
-#pragma hdrstop
+#include "WL_DEF.H"
 
 //
 // PRIVATE PROTOTYPES
@@ -49,8 +48,16 @@ char far endStrings[9][80]=
 #endif
 };
 
+// MainMenu[] has no "Read This!" with GOODTIMES or SPEAR: 9 items, not 10 (with 10 the menu drew
+// SndMenu[0], "None", as a tenth item; id's source has the same mismatch)
+#if !defined(JAPAN) && (defined(GOODTIMES) || defined(SPEAR))
+#define MAINITEMS	9
+#else
+#define MAINITEMS	10
+#endif
+
 CP_iteminfo
-	MainItems={MENU_X,MENU_Y,10,STARTITEM,24},
+	MainItems={MENU_X,MENU_Y,MAINITEMS,STARTITEM,24},
 	SndItems={SM_X,SM_Y1,12,0,52},
 	LSItems={LSM_X,LSM_Y,10,0,24},
 	CtlItems={CTL_X,CTL_Y,6,-1,56},
@@ -58,43 +65,42 @@ CP_iteminfo
 	NewEitems={NE_X,NE_Y,11,0,88},
 	NewItems={NM_X,NM_Y,4,2,24};
 
-#pragma warn -sus
 CP_itemtype far
 MainMenu[]=
 {
 #ifdef JAPAN
-	{1,"",CP_NewGame},
-	{1,"",CP_Sound},
-	{1,"",CP_Control},
-	{1,"",CP_LoadGame},
-	{0,"",CP_SaveGame},
-	{1,"",CP_ChangeView},
-	{2,"",CP_ReadThis},
-	{1,"",CP_ViewScores},
+	{1,"",CP_ROUTINE(CP_NewGame)},
+	{1,"",CP_ROUTINE(CP_Sound)},
+	{1,"",CP_ROUTINE(CP_Control)},
+	{1,"",CP_ROUTINE(CP_LoadGame)},
+	{0,"",CP_ROUTINE(CP_SaveGame)},
+	{1,"",CP_ROUTINE(CP_ChangeView)},
+	{2,"",CP_ROUTINE(CP_ReadThis)},
+	{1,"",CP_ROUTINE(CP_ViewScores)},
 	{1,"",0},
 	{1,"",0}
 #else
 
-	{1,STR_NG,CP_NewGame},
-	{1,STR_SD,CP_Sound},
-	{1,STR_CL,CP_Control},
-	{1,STR_LG,CP_LoadGame},
-	{0,STR_SG,CP_SaveGame},
-	{1,STR_CV,CP_ChangeView},
+	{1,STR_NG,CP_ROUTINE(CP_NewGame)},
+	{1,STR_SD,CP_ROUTINE(CP_Sound)},
+	{1,STR_CL,CP_ROUTINE(CP_Control)},
+	{1,STR_LG,CP_ROUTINE(CP_LoadGame)},
+	{0,STR_SG,CP_ROUTINE(CP_SaveGame)},
+	{1,STR_CV,CP_ROUTINE(CP_ChangeView)},
 
 #ifndef GOODTIMES
 #ifndef SPEAR
 
 	#ifdef SPANISH
-	{2,"Ve esto!",CP_ReadThis},
+	{2,"Ve esto!",CP_ROUTINE(CP_ReadThis)},
 	#else
-	{2,"Read This!",CP_ReadThis},
+	{2,"Read This!",CP_ROUTINE(CP_ReadThis)},
 	#endif
 
 #endif
 #endif
 
-	{1,STR_VS,CP_ViewScores},
+	{1,STR_VS,CP_ROUTINE(CP_ViewScores)},
 	{1,STR_BD,0},
 	{1,STR_QT,0}
 #endif
@@ -138,19 +144,18 @@ far CtlMenu[]=
 	{0,"",0},
 	{0,"",0},
 	{0,"",0},
-	{0,"",MouseSensitivity},
-	{1,"",CustomControls}
+	{0,"",CP_ROUTINE(MouseSensitivity)},
+	{1,"",CP_ROUTINE(CustomControls)}
 #else
 	{0,STR_MOUSEEN,0},
 	{0,STR_JOYEN,0},
 	{0,STR_PORT2,0},
 	{0,STR_GAMEPAD,0},
-	{0,STR_SENS,MouseSensitivity},
-	{1,STR_CUSTOM,CustomControls}
+	{0,STR_SENS,CP_ROUTINE(MouseSensitivity)},
+	{1,STR_CUSTOM,CP_ROUTINE(CustomControls)}
 #endif
 },
 
-#pragma warn +sus
 
 #ifndef SPEAR
 far NewEmenu[]=
@@ -427,7 +432,7 @@ void US_ControlPanel(byte scancode)
 			VW_UpdateScreen();
 
 			CA_CacheGrChunk (IDGUYSPALETTE);
-			VL_FadeIn(0,255,grsegs[IDGUYSPALETTE],30);
+			VL_FadeIn(0,255,MEMPTR(grsegs[IDGUYSPALETTE]),30);
 			UNCACHEGRCHUNK(IDGUYSPALETTE);
 
 			while (Keyboard[sc_I] || Keyboard[sc_D]);
@@ -476,7 +481,7 @@ void US_ControlPanel(byte scancode)
 					if (SoundMode != sdm_Off)
 						for (i=0;i<NUMSOUNDS;i++,start++)
 							if (audiosegs[start])
-								MM_SetPurge (&(memptr)audiosegs[start],3);		// make purgable
+								MM_SetPurge (&audiosegs[start],3);		// make purgable
 				}
 				#endif
 
@@ -515,12 +520,10 @@ void US_ControlPanel(byte scancode)
 	//
 	if (startgame || loadedgame)
 	{
-		#pragma warn -sus
 		MainMenu[viewscores].routine = NULL;
 		#ifndef JAPAN
 		_fstrcpy(MainMenu[viewscores].string,STR_EG);
 		#endif
-		#pragma warn +sus
 	}
 
 	// RETURN/START GAME EXECUTION
@@ -616,8 +619,7 @@ void CP_ReadThis(void)
 #endif
 #endif
 
-#ifndef SPEAR
-#ifndef GOODTIMES
+#if !defined(GOODTIMES) && !defined(SPEAR)	// port: Spear's F1 calls it too (id's guard left it out)
 #else
 ////////////////////////////////////////////////////////////////////
 //
@@ -627,8 +629,12 @@ void CP_ReadThis(void)
 void BossKey(void)
 {
 	SD_MusicOff();
-	_AX = 3;
-	geninterrupt(0x10);
+	{
+		union REGS r;
+
+		r.x.ax = 3;
+		int86(0x10,&r,&r);
+	}
 	printf("C>");
 	while (!Keyboard[sc_Escape])
 	IN_ClearKeysDown();
@@ -639,7 +645,6 @@ void BossKey(void)
 	VL_SetPalette (&gamepal);
 	LoadLatchMem();
 }
-#endif
 #endif
 
 ////////////////////////////////////////////////////////////////////
@@ -721,7 +726,7 @@ int CP_CheckQuick(unsigned scancode)
 				lasttimecount = TimeCount;
 
 				if (MousePresent)
-					Mouse(MDelta);	// Clear accumulated mouse movement
+					WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 
 				PM_CheckMainMem ();
 
@@ -795,7 +800,7 @@ int CP_CheckQuick(unsigned scancode)
 				lasttimecount = TimeCount;
 
 				if (MousePresent)
-					Mouse(MDelta);	// Clear accumulated mouse movement
+					WL_Mouse(MDelta,0,0);	// Clear accumulated mouse movement
 				PM_CheckMainMem ();
 
 				#ifndef SPEAR
@@ -873,13 +878,11 @@ int CP_EndGame(void)
 	pickquick = gamestate.lives = 0;
 	playstate = ex_died;
 
-	#pragma warn -sus
 	MainMenu[savegame].active = 0;
-	MainMenu[viewscores].routine=CP_ViewScores;
+	MainMenu[viewscores].routine=CP_ROUTINE(CP_ViewScores);
 	#ifndef JAPAN
 	_fstrcpy(MainMenu[viewscores].string,STR_VS);
 	#endif
-	#pragma warn +sus
 
 	return 1;
 }
@@ -1781,8 +1784,7 @@ void CP_Control(void)
 		{
 			case MOUSEENABLE:
 				mouseenabled^=1;
-				_CX=_DX=CENTER;
-				Mouse(4);
+				WL_Mouse(4,CENTER,CENTER);
 				DrawCtlScreen();
 				CusItems.curpos=-1;
 				ShootSnd();
@@ -1927,12 +1929,12 @@ void MouseSensitivity(void)
 				break;
 		}
 
-		#ifndef SPEAR
+		#if !defined(SPEAR)
 		if (Keyboard[sc_Tab] && Keyboard[sc_P] && MS_CheckParm("goobers"))
-		#else
+		#elif !defined(SPEAR10)	// Spear v1.0 had no picture grab here (gamesrc-ver-recreation)
 		if (Keyboard[sc_Tab] && Keyboard[sc_P] && MS_CheckParm("debugmode"))
 		#endif
-			PicturePause();
+			NOT_SPEAR10(PicturePause();)
 
 		if (ci.button0 || Keyboard[sc_Space] || Keyboard[sc_Enter])
 			exit=1;
@@ -2188,7 +2190,7 @@ void EnterCtrlData(int index,CustomCtrls *cust,void (*DrawRtn)(int),void (*Print
   if ((ci.button0|ci.button1|ci.button2|ci.button3)||
 	  ((type==KEYBOARDBTNS||type==KEYBOARDMOVE) && LastScan==sc_Enter))
   {
-   tick=TimeCount=picked=0;
+   TimeCount=picked=0; tick=0;	// not chained: volatile
    SETFONTCOLOR(0,TEXTCOLOR);
 
    do
@@ -2225,8 +2227,8 @@ void EnterCtrlData(int index,CustomCtrls *cust,void (*DrawRtn)(int),void (*Print
 	switch(type)
 	{
 	 case MOUSE:
-	   Mouse(3);
-	   button=_BX;
+	   WL_Mouse(3,0,0);
+	   button=MouseRegs.x.bx;
 	   switch(button)
 	   {
 	case 1: result=1; break;
@@ -2774,12 +2776,12 @@ void CP_ChangeView(void)
 			break;
 		}
 
-		#ifndef SPEAR
+		#if !defined(SPEAR)
 		if (Keyboard[sc_Tab] && Keyboard[sc_P] && MS_CheckParm("goobers"))
-		#else
+		#elif !defined(SPEAR10)	// Spear v1.0 had no picture grab here (gamesrc-ver-recreation)
 		if (Keyboard[sc_Tab] && Keyboard[sc_P] && MS_CheckParm("debugmode"))
 		#endif
-			PicturePause();
+			NOT_SPEAR10(PicturePause();)
 
 		if (ci.button0 || Keyboard[sc_Enter])
 			exit=1;
@@ -2873,7 +2875,6 @@ void CP_Quit(void)
 	DrawMainMenu();
 }
 
-
 ////////////////////////////////////////////////////////////////////
 //
 // HANDLE INTRO SCREEN (SYSTEM CONFIG)
@@ -2952,7 +2953,6 @@ void IntroScreen(void)
 		VWB_Bar(164,174,12,2,FILLCOLOR);
 }
 
-
 ////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////
 //
@@ -3028,7 +3028,7 @@ void DrawOutline(int x,int y,int w,int h,int color1,int color2)
 ////////////////////////////////////////////////////////////////////
 void SetupControlPanel(void)
 {
-	struct ffblk f;
+	struct find_t f;
 	char name[13];
 	int which,i;
 
@@ -3056,28 +3056,27 @@ void SetupControlPanel(void)
 	// SEE WHICH SAVE GAME FILES ARE AVAILABLE & READ STRING IN
 	//
 	strcpy(name,SaveName);
-	if (!findfirst(name,&f,0))
+	if (!_dos_findfirst(name,_A_NORMAL,&f))
 		do
 		{
-			which=f.ff_name[7]-'0';
+			which=f.name[7]-'0';
 			if (which<10)
 			{
 				int handle;
 				char temp[32];
 
 				SaveGamesAvail[which]=1;
-				handle=open(f.ff_name,O_BINARY);
+				handle=open(f.name,O_RDONLY|O_BINARY);
 				read(handle,temp,32);
 				close(handle);
 				strcpy(&SaveGameNames[which][0],temp);
 			}
-		} while(!findnext(&f));
+		} while(!_dos_findnext(&f));
 
 	//
 	// CENTER MOUSE
 	//
-	_CX=_DX=CENTER;
-	Mouse(4);
+	WL_Mouse(4,CENTER,CENTER);
 }
 
 
@@ -3503,39 +3502,35 @@ void ReadAnyControl(ControlInfo *ci)
 		// HOME MOUSE
 		// CHECK MOUSE BUTTONS
 
-		Mouse(3);
-		mousex=_CX;
-		mousey=_DX;
+		WL_Mouse(3,0,0);
+		mousex=MouseRegs.x.cx;
+		mousey=MouseRegs.x.dx;
 
 		if (mousey<CENTER-SENSITIVE)
 		{
 			ci->dir=dir_North;
-			_CX=_DX=CENTER;
-			Mouse(4);
+			WL_Mouse(4,CENTER,CENTER);
 			mouseactive=1;
 		}
 		else
 		if (mousey>CENTER+SENSITIVE)
 		{
 			ci->dir=dir_South;
-			_CX=_DX=CENTER;
-			Mouse(4);
+			WL_Mouse(4,CENTER,CENTER);
 			mouseactive=1;
 		}
 
 		if (mousex<CENTER-SENSITIVE)
 		{
 			ci->dir=dir_West;
-			_CX=_DX=CENTER;
-			Mouse(4);
+			WL_Mouse(4,CENTER,CENTER);
 			mouseactive=1;
 		}
 		else
 		if (mousex>CENTER+SENSITIVE)
 		{
 			ci->dir=dir_East;
-			_CX=_DX=CENTER;
-			Mouse(4);
+			WL_Mouse(4,CENTER,CENTER);
 			mouseactive=1;
 		}
 
@@ -3724,12 +3719,12 @@ int GetYorN(int x,int y,int pic)
 void Message(char far *string)
 {
 	int h=0,w=0,mw=0,i,x,y,time;
-	fontstruct _seg *font;
+	fontstruct far *font;
 
 
 	CA_CacheGrChunk (STARTFONT+1);
 	fontnumber=1;
-	font=grsegs[STARTFONT+fontnumber];
+	font=MEMPTR(grsegs[STARTFONT+fontnumber]);
 	h=font->height;
 	for (i=0;i<_fstrlen(string);i++)
 		if (string[i]=='\n')
@@ -3781,8 +3776,8 @@ void StartCPMusic(int song)
 		mmerror = false;
 	else
 	{
-		MM_SetLock(&((memptr)audiosegs[STARTMUSIC + chunk]),true);
-		SD_StartMusic((MusicGroup far *)audiosegs[STARTMUSIC + chunk]);
+		MM_SetLock(&audiosegs[STARTMUSIC + chunk],true);
+		SD_StartMusic((MusicGroup far *)MEMPTR(audiosegs[STARTMUSIC + chunk]));
 	}
 }
 
@@ -3881,18 +3876,18 @@ void ShootSnd(void)
 ///////////////////////////////////////////////////////////////////////////
 void CheckForEpisodes(void)
 {
-	struct ffblk f;
+	struct find_t f;
 
 //
 // JAPANESE VERSION
 //
 #ifdef JAPAN
 #ifdef JAPDEMO
-	if (!findfirst("*.WJ1",&f,FA_ARCH))
+	if (!_dos_findfirst("*.WJ1",_A_ARCH,&f))
 	{
 		strcpy(extension,"WJ1");
 #else
-	if (!findfirst("*.WJ6",&f,FA_ARCH))
+	if (!_dos_findfirst("*.WJ6",_A_ARCH,&f))
 	{
 		strcpy(extension,"WJ6");
 #endif
@@ -3916,7 +3911,7 @@ void CheckForEpisodes(void)
 //
 #ifndef UPLOAD
 #ifndef SPEAR
-	if (!findfirst("*.WL6",&f,FA_ARCH))
+	if (!_dos_findfirst("*.WL6",_A_ARCH,&f))
 	{
 		strcpy(extension,"WL6");
 		NewEmenu[2].active =
@@ -3931,7 +3926,7 @@ void CheckForEpisodes(void)
 		EpisodeSelect[5] = 1;
 	}
 	else
-	if (!findfirst("*.WL3",&f,FA_ARCH))
+	if (!_dos_findfirst("*.WL3",_A_ARCH,&f))
 	{
 		strcpy(extension,"WL3");
 		NewEmenu[2].active =
@@ -3947,14 +3942,14 @@ void CheckForEpisodes(void)
 
 #ifdef SPEAR
 #ifndef SPEARDEMO
-	if (!findfirst("*.SOD",&f,FA_ARCH))
+	if (!_dos_findfirst("*.SOD",_A_ARCH,&f))
 	{
 		strcpy(extension,"SOD");
 	}
 	else
 		Quit("NO SPEAR OF DESTINY DATA FILES TO BE FOUND!");
 #else
-	if (!findfirst("*.SDM",&f,FA_ARCH))
+	if (!_dos_findfirst("*.SDM",_A_ARCH,&f))
 	{
 		strcpy(extension,"SDM");
 	}
@@ -3963,7 +3958,7 @@ void CheckForEpisodes(void)
 #endif
 
 #else
-	if (!findfirst("*.WL1",&f,FA_ARCH))
+	if (!_dos_findfirst("*.WL1",_A_ARCH,&f))
 	{
 		strcpy(extension,"WL1");
 	}

@@ -1,7 +1,6 @@
 // WL_AGENT.C
 
 #include "WL_DEF.H"
-#pragma hdrstop
 
 
 /*
@@ -240,6 +239,7 @@ void ControlMovement (objtype *ob)
 =
 ==================
 */
+
 
 void StatusDrawPic (unsigned x, unsigned y, unsigned picnum)
 {
@@ -956,9 +956,9 @@ void Thrust (int angle, long speed)
 	player->tiley = player->y >> TILESHIFT;
 
 	offset = farmapylookup[player->tiley]+player->tilex;
-	player->areanumber = *(mapsegs[0] + offset) -AREATILE;
+	player->areanumber = *(MAPSEG(0) + offset) -AREATILE;
 
-	if (*(mapsegs[1] + offset) == EXITTILE)
+	if (*(MAPSEG(1) + offset) == EXITTILE)
 		VictoryTile ();
 }
 
@@ -1045,7 +1045,7 @@ void Cmd_Use (void)
 	}
 
 	doornum = tilemap[checkx][checky];
-	if (*(mapsegs[1]+farmapylookup[checky]+checkx) == PUSHABLETILE)
+	if (*(MAPSEG(1)+farmapylookup[checky]+checkx) == PUSHABLETILE)
 	{
 	//
 	// pushable wall
@@ -1062,7 +1062,7 @@ void Cmd_Use (void)
 		buttonheld[bt_use] = true;
 
 		tilemap[checkx][checky]++;		// flip switch
-		if (*(mapsegs[0]+farmapylookup[player->tiley]+player->tilex) == ALTELEVATORTILE)
+		if (*(MAPSEG(0)+farmapylookup[player->tiley]+player->tilex) == ALTELEVATORTILE)
 			playstate = ex_secretlevel;
 		else
 			playstate = ex_completed;
@@ -1104,7 +1104,7 @@ void SpawnPlayer (int tilex, int tiley, int dir)
 	player->tilex = tilex;
 	player->tiley = tiley;
 	player->areanumber =
-		*(mapsegs[0] + farmapylookup[player->tiley]+player->tilex);
+		*(MAPSEG(0) + farmapylookup[player->tiley]+player->tilex);
 	player->x = ((long)tilex<<TILESHIFT)+TILEGLOBAL/2;
 	player->y = ((long)tiley<<TILESHIFT)+TILEGLOBAL/2;
 	player->state = &s_player;

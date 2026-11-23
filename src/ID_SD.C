@@ -28,24 +28,48 @@
 //			NeedsMusic - load music?
 //
 
-#pragma hdrstop		// Wierdo thing with MUSE
-
 #include <dos.h>
 
 #ifdef	_MUSE_      // Will be defined in ID_Types.h
-#include "ID_SD.h"
+#include "ID_SD.H"
 #else
 #include "ID_HEADS.H"
 #endif
-#pragma	hdrstop
-#pragma	warn	-pia
+
+// W200 "referenced but never assigned": the compiler does not see the stores
+// that _asm blocks make to locals
+#pragma disable_message(200)
+
+// Borland's "asm pushf / asm cli ... asm popf" left the flags on the stack
+// across C code, which Watcom's code generation does not allow for. These keep
+// them in a variable instead: the same save of IF, CLI, and POPF restore.
+unsigned SDL_PushfCli(void);
+#pragma aux SDL_PushfCli = \
+	"pushf"		\
+	"cli"		\
+	"pop ax"	\
+	value [ax] modify exact [ax];
+void SDL_Popf(unsigned flags);
+#pragma aux SDL_Popf = \
+	"push ax"	\
+	"popf"		\
+	parm [ax] modify exact [];
+
+// Borland normalised the result of huge pointer arithmetic (offset 0-15);
+// SDL_SBPlaySeg's DMA address arithmetic and the ISR's 16-bit offset
+// increments depend on it. Watcom's huge arithmetic does not normalise.
+static void __huge *
+SDL_HugeNorm(const volatile void __huge *p)
+{
+	return(MK_FP(FP_SEG(p)+(FP_OFF(p)>>4),FP_OFF(p)&15));
+}
 
 #ifdef	nil
 #undef	nil
 #endif
 #define	nil	0
 
-#define	SDL_SoundFinished()	{SoundNumber = SoundPriority = 0;}
+#define	SDL_SoundFinished()	{SoundPriority = 0; SoundNumber = 0;}	// not chained: volatile
 
 // Macros for SoundBlaster stuff
 #define	sbOut(n,b)	outportb((n) + sbLocation,b)
@@ -58,25 +82,32 @@
 #define	writereg(n)	outportb(alFMData,n)
 #define	readstat()	inportb(alFMStatus)
 
-//	Imports from ID_SD_A.ASM
-extern	void			SDL_SetDS(void),
-						SDL_IndicatePC(boolean on);
-extern	void interrupt	SDL_t0ExtremeAsmService(void),
-						SDL_t0FastAsmService(void),
-						SDL_t0SlowAsmService(void);
+//	Imports from ID_SD_A.ASM (cdecl; the ISRs keep the asm's "_" names)
+extern	void __cdecl	SDL_SetDS(void);
+extern	void __cdecl	SDL_IndicatePC(boolean on);
+extern	void __interrupt __far	SDL_t0ExtremeAsmService(void);
+extern	void __interrupt __far	SDL_t0FastAsmService(void);
+extern	void __interrupt __far	SDL_t0SlowAsmService(void);
+#pragma aux SDL_t0ExtremeAsmService "_*";
+#pragma aux SDL_t0FastAsmService "_*";
+#pragma aux SDL_t0SlowAsmService "_*";
+
+// Variables marked volatile below are written by the timer ISRs (ID_SD_A.ASM,
+// SDL_DigitizedDone, SDL_SBService) and read by the game, or the reverse.
+// Borland reloaded every global on each use; Watcom only does for volatile.
 
 //	Global variables
 	boolean		SoundSourcePresent,
 				AdLibPresent,
 				SoundBlasterPresent,SBProPresent,
-				NeedsDigitized,NeedsMusic,
-				SoundPositioned;
+				NeedsDigitized,NeedsMusic;
+volatile boolean	SoundPositioned;
 	SDMode		SoundMode;
 	SMMode		MusicMode;
 	SDSMode		DigiMode;
-	longword	TimeCount;
-	word		HackCount;
-	word		*SoundTable;	// Really * _seg *SoundTable, but that don't work
+volatile longword	TimeCount;
+volatile word		HackCount;
+	word		*SoundTable;	// into audiosegs[]: the memptrs of this mode's sounds
 	boolean		ssIsTandy;
 	word		ssPort = 2;
 	int			DigiMap[LASTSOUND];
@@ -84,7 +115,8 @@ extern	void interrupt	SDL_t0ExtremeAsmService(void),
 //	Internal variables
 static	boolean			SD_Started;
 		boolean			nextsoundpos;
-		longword		TimerDivisor,TimerCount;
+		longword		TimerDivisor;
+volatile longword		TimerCount;
 static	char			*ParmStrings[] =
 						{
 							"noal",
@@ -98,26 +130,26 @@ static	char			*ParmStrings[] =
 							nil
 						};
 static	void			(*SoundUserHook)(void);
-		soundnames		SoundNumber,DigiNumber;
-		word			SoundPriority,DigiPriority;
+volatile soundnames		SoundNumber,DigiNumber;
+volatile word			SoundPriority,DigiPriority;
 		int				LeftPosition,RightPosition;
-		void interrupt	(*t0OldService)(void);
-		long			LocalTime;
+		isr_t			t0OldService;	// void interrupt (*)(void)
+volatile long			LocalTime;
 		word			TimerRate;
 
 		word			NumDigi,DigiLeft,DigiPage;
-		word			_seg *DigiList;
+		memptr			DigiList;		// word _seg *
 		word			DigiLastStart,DigiLastEnd;
-		boolean			DigiPlaying;
-static	boolean			DigiMissed,DigiLastSegment;
-static	memptr			DigiNextAddr;
-static	word			DigiNextLen;
+volatile boolean		DigiPlaying;
+static	volatile boolean	DigiMissed,DigiLastSegment;
+static	volatile memptr		DigiNextAddr;
+static	volatile word		DigiNextLen;
 
 //	SoundBlaster variables
 static	boolean					sbNoCheck,sbNoProCheck;
 static	volatile boolean		sbSamplePlaying;
 static	byte					sbOldIntMask = -1;
-static	volatile byte			huge *sbNextSegPtr;
+static	volatile byte			huge * volatile sbNextSegPtr;
 static	byte					sbDMA = 1,
 								sbDMAa1 = 0x83,sbDMAa2 = 2,sbDMAa3 = 3,
 								sba1Vals[] = {0x87,0x83,0,0x82},
@@ -127,7 +159,7 @@ static	int						sbLocation = -1,sbInterrupt = 7,sbIntVec = 0xf,
 								sbIntVectors[] = {-1,-1,0xa,0xb,-1,0xd,-1,0xf,-1,-1,-1};
 static	volatile longword		sbNextSegLen;
 static	volatile SampledSound	huge *sbSamples;
-static	void interrupt			(*sbOldIntHand)(void);
+static	isr_t					sbOldIntHand;	// void interrupt (*)(void)
 static	byte					sbpOldFMMix,sbpOldVOCMix;
 
 //	SoundSource variables
@@ -135,20 +167,20 @@ static	byte					sbpOldFMMix,sbpOldVOCMix;
 		boolean				ssActive;
 		word				ssControl,ssStatus,ssData;
 		byte				ssOn,ssOff;
-		volatile byte		far *ssSample;
+		volatile byte		far * volatile ssSample;
 		volatile longword	ssLengthLeft;
 
 //	PC Sound variables
-		volatile byte	pcLastSample,far *pcSound;
-		longword		pcLengthLeft;
+		volatile byte	pcLastSample,far * volatile pcSound;
+volatile longword		pcLengthLeft;
 		word			pcSoundLookup[255];
 
 //	AdLib variables
 		boolean			alNoCheck;
-		byte			far *alSound;
+		byte			far * volatile alSound;
 		word			alBlock;
-		longword		alLengthLeft;
-		longword		alTimeCount;
+volatile longword		alLengthLeft;
+volatile longword		alTimeCount;
 		Instrument		alZeroInst;
 
 // This table maps channel numbers to carrier and modulator op cells
@@ -159,29 +191,29 @@ static	byte			carriers[9] =  { 3, 4, 5,11,12,13,19,20,21},
 						pmodifiers[5] = {16,17,18,20,21};
 
 //	Sequencer variables
-		boolean			sqActive;
+volatile boolean		sqActive;
 static	word			alFXReg;
 static	ActiveTrack		*tracks[sqMaxTracks],
 						mytracks[sqMaxTracks];
 static	word			sqMode,sqFadeStep;
-		word			far *sqHack,far *sqHackPtr,sqHackLen,sqHackSeqLen;
-		long			sqHackTime;
+		word			far *sqHack,sqHackSeqLen;
+		word			far * volatile sqHackPtr;
+volatile word			sqHackLen;
+volatile long			sqHackTime;
 
 //	Internal routines
-		void			SDL_DigitizedDone(void);
+		void __cdecl	SDL_DigitizedDone(void);	// called from the ID_SD_A.ASM ISRs
 
 ///////////////////////////////////////////////////////////////////////////
 //
 //	SDL_SetTimer0() - Sets system timer 0 to the specified speed
 //
 ///////////////////////////////////////////////////////////////////////////
-#pragma	argsused
 static void
 SDL_SetTimer0(word speed)
 {
 #ifndef TPROF	// If using Borland's profiling, don't screw with the timer
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	outportb(0x43,0x36);				// Change timer 0
 	outportb(0x40,speed);
@@ -192,7 +224,7 @@ asm	cli
 	else
 		TimerDivisor = speed;
 
-asm	popf
+	SDL_Popf(flags);
 #else
 	TimerDivisor = 0x10000;
 #endif
@@ -215,7 +247,7 @@ static void
 SDL_SetTimerSpeed(void)
 {
 	word	rate;
-	void interrupt	(*isr)(void);
+	isr_t	isr;
 
 	if ((DigiMode == sds_PC) && DigiPlaying)
 	{
@@ -263,9 +295,9 @@ static void
 SDL_SBStopSample(void)
 {
 	byte	is;
+	unsigned	flags;
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	if (sbSamplePlaying)
 	{
@@ -282,7 +314,7 @@ asm	cli
 		outportb(0x21,is);
 	}
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -295,7 +327,7 @@ asm	popf
 static longword
 SDL_SBPlaySeg(volatile byte huge *data,longword length)
 {
-	unsigned		datapage;
+	unsigned		datapage,flags;
 	longword		dataofs,uselen;
 
 	uselen = length;
@@ -313,8 +345,7 @@ SDL_SBPlaySeg(volatile byte huge *data,longword length)
 	uselen--;
 
 	// Program the DMA controller
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 	outportb(0x0a,sbDMA | 4);					// Mask off DMA on channel sbDMA
 	outportb(0x0c,0);							// Clear byte ptr flip-flop to lower byte
 	outportb(0x0b,0x49);						// Set transfer mode for D/A conv
@@ -332,7 +363,7 @@ asm	cli
 	sbOut(sbWriteData,(byte)uselen);
 	sbWriteDelay();
 	sbOut(sbWriteData,(byte)(uselen >> 8));
-asm	popf
+	SDL_Popf(flags);
 
 	return(uselen + 1);
 }
@@ -342,7 +373,7 @@ asm	popf
 //	SDL_SBService() - Services the SoundBlaster DMA interrupt
 //
 ///////////////////////////////////////////////////////////////////////////
-static void interrupt
+static void __interrupt __far
 SDL_SBService(void)
 {
 	longword	used;
@@ -356,7 +387,7 @@ SDL_SBService(void)
 			sbNextSegPtr = nil;
 		else
 		{
-			sbNextSegPtr += used;
+			sbNextSegPtr = SDL_HugeNorm(sbNextSegPtr + used);
 			sbNextSegLen -= used;
 		}
 	}
@@ -383,18 +414,18 @@ static void
 SDL_SBPlaySample(byte huge *data,longword len)
 {
 	longword	used;
+	unsigned	flags;
 
 	SDL_SBStopSample();
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	used = SDL_SBPlaySeg(data,len);
 	if (len <= used)
 		sbNextSegPtr = nil;
 	else
 	{
-		sbNextSegPtr = data + used;
+		sbNextSegPtr = SDL_HugeNorm(data + used);
 		sbNextSegLen = len - used;
 	}
 
@@ -407,7 +438,7 @@ asm	cli
 
 	sbSamplePlaying = true;
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -421,6 +452,7 @@ static void
 SDL_PositionSBP(int leftpos,int rightpos)
 {
 	byte	v;
+	unsigned	flags;
 
 	if (!SBProPresent)
 		return;
@@ -429,13 +461,12 @@ SDL_PositionSBP(int leftpos,int rightpos)
 	rightpos = 15 - rightpos;
 	v = ((leftpos & 0x0f) << 4) | (rightpos & 0x0f);
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	sbOut(sbpMixerAddr,sbpmVoiceVol);
 	sbOut(sbpMixerData,v);
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -452,23 +483,27 @@ SDL_CheckSB(int port)
 	sbLocation = port << 4;		// Initialize stuff for later use
 
 	sbOut(sbReset,true);		// Reset the SoundBlaster DSP
-asm	mov	dx,0x388				// Wait >4usec
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
-asm	in	al, dx
+	_asm {
+		mov	dx,0x388				// Wait >4usec
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+		in	al, dx
+	}
 
 	sbOut(sbReset,false);		// Turn off sb DSP reset
-asm	mov	dx,0x388				// Wait >100usec
-asm	mov	cx,100
-usecloop:
-asm	in	al,dx
-asm	loop usecloop
+	_asm {
+		mov	dx,0x388				// Wait >100usec
+		mov	cx,100
+	usecloop:
+		in	al,dx
+		loop usecloop
+	}
 
 	for (i = 0;i < 100;i++)
 	{
@@ -636,12 +671,11 @@ static void
 #endif
 SDL_SSStopSample(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
-	(long)ssSample = 0;
+	ssSample = 0;		// Borland: (long)ssSample = 0
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -654,39 +688,44 @@ SDL_SSService(void)
 {
 	boolean	gotit;
 	byte	v;
+	byte	status;
 
 	while (ssSample)
 	{
-	asm	mov		dx,[ssStatus]	// Check to see if FIFO is currently empty
-	asm	in		al,dx
-	asm	test	al,0x40
-	asm	jnz		done			// Nope - don't push any more data out
+		_asm {
+			mov		dx,ssStatus		// Check to see if FIFO is currently empty
+			in		al,dx
+			mov		status,al
+		}
+		if (status & 0x40)
+			break;					// Nope - don't push any more data out
 
 		v = *ssSample++;
 		if (!(--ssLengthLeft))
 		{
-			(long)ssSample = 0;
+			ssSample = 0;			// Borland: (long)ssSample = 0
 			SDL_DigitizedDone();
 		}
 
-	asm	mov		dx,[ssData]		// Pump the value out
-	asm	mov		al,[v]
-	asm	out		dx,al
+		_asm {
+			mov		dx,ssData		// Pump the value out
+			mov		al,v
+			out		dx,al
 
-	asm	mov		dx,[ssControl]	// Pulse printer select
-	asm	mov		al,[ssOff]
-	asm	out		dx,al
-	asm	push	ax
-	asm	pop		ax
-	asm	mov		al,[ssOn]
-	asm	out		dx,al
+			mov		dx,ssControl	// Pulse printer select
+			mov		al,ssOff
+			out		dx,al
+			push	ax
+			pop		ax
+			mov		al,ssOn
+			out		dx,al
 
-	asm	push	ax				// Delay a short while
-	asm	pop		ax
-	asm	push	ax
-	asm	pop		ax
+			push	ax				// Delay a short while
+			pop		ax
+			push	ax
+			pop		ax
+		}
 	}
-done:;
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -701,13 +740,12 @@ static void
 #endif
 SDL_SSPlaySample(byte huge *data,longword len)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	ssLengthLeft = len;
 	ssSample = (volatile byte far *)data;
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -766,40 +804,42 @@ SDL_CheckSS(void)
 	while (TimeCount < lasttime + 4)
 		;
 
-asm	mov		dx,[ssStatus]	// Check to see if FIFO is currently empty
-asm	in		al,dx
-asm	test	al,0x40
-asm	jnz		checkdone		// Nope - Sound Source not here
+	_asm {
+		mov		dx,ssStatus		// Check to see if FIFO is currently empty
+		in		al,dx
+		test	al,0x40
+		jnz		checkdone		// Nope - Sound Source not here
 
-asm	mov		cx,32			// Force FIFO overflow (FIFO is 16 bytes)
-outloop:
-asm	mov		dx,[ssData]		// Pump a neutral value out
-asm	mov		al,0x80
-asm	out		dx,al
+		mov		cx,32			// Force FIFO overflow (FIFO is 16 bytes)
+	outloop:
+		mov		dx,ssData		// Pump a neutral value out
+		mov		al,0x80
+		out		dx,al
 
-asm	mov		dx,[ssControl]	// Pulse printer select
-asm	mov		al,[ssOff]
-asm	out		dx,al
-asm	push	ax
-asm	pop		ax
-asm	mov		al,[ssOn]
-asm	out		dx,al
+		mov		dx,ssControl	// Pulse printer select
+		mov		al,ssOff
+		out		dx,al
+		push	ax
+		pop		ax
+		mov		al,ssOn
+		out		dx,al
 
-asm	push	ax				// Delay a short while before we do this again
-asm	pop		ax
-asm	push	ax
-asm	pop		ax
+		push	ax				// Delay a short while before we do this again
+		pop		ax
+		push	ax
+		pop		ax
 
-asm	loop	outloop
+		loop	outloop
 
-asm	mov		dx,[ssStatus]	// Is FIFO overflowed now?
-asm	in		al,dx
-asm	test	al,0x40
-asm	jz		checkdone		// Nope, still not - Sound Source not here
+		mov		dx,ssStatus		// Is FIFO overflowed now?
+		in		al,dx
+		test	al,0x40
+		jz		checkdone		// Nope, still not - Sound Source not here
 
-	present = true;			// Yes - it's here!
+		mov		present,1		// Yes - it's here!
+	checkdone:
+	}
 
-checkdone:
 	SDL_ShutSS();
 	return(present);
 }
@@ -829,15 +869,14 @@ static void
 #endif
 SDL_PCPlaySample(byte huge *data,longword len)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	SDL_IndicatePC(true);
 
 	pcLengthLeft = len;
 	pcSound = (volatile byte far *)data;
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -852,18 +891,19 @@ static void
 #endif
 SDL_PCStopSample(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
-	(long)pcSound = 0;
+	pcSound = 0;		// Borland: (long)pcSound = 0
 
 	SDL_IndicatePC(false);
 
-asm	in	al,0x61		  	// Turn the speaker off
-asm	and	al,0xfd			// ~2
-asm	out	0x61,al
+	_asm {
+		in	al,0x61		  	// Turn the speaker off
+		and	al,0xfd			// ~2
+		out	0x61,al
+	}
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -878,14 +918,13 @@ static void
 #endif
 SDL_PCPlaySound(PCSound far *sound)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	pcLastSample = -1;
 	pcLengthLeft = sound->common.length;
 	pcSound = sound->data;
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -900,16 +939,17 @@ static void
 #endif
 SDL_PCStopSound(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
-	(long)pcSound = 0;
+	pcSound = 0;		// Borland: (long)pcSound = 0
 
-asm	in	al,0x61		  	// Turn the speaker off
-asm	and	al,0xfd			// ~2
-asm	out	0x61,al
+	_asm {
+		in	al,0x61		  	// Turn the speaker off
+		and	al,0xfd			// ~2
+		out	0x61,al
+	}
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 #if 0
@@ -976,16 +1016,17 @@ SDL_PCService(void)
 static void
 SDL_ShutPC(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	pcSound = 0;
 
-asm	in	al,0x61		  	// Turn the speaker & gate off
-asm	and	al,0xfc			// ~3
-asm	out	0x61,al
+	_asm {
+		in	al,0x61		  	// Turn the speaker & gate off
+		and	al,0xfc			// ~3
+		out	0x61,al
+	}
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 //
@@ -1030,13 +1071,13 @@ SDL_PlayDigiSegment(memptr addr,word len)
 	switch (DigiMode)
 	{
 	case sds_PC:
-    	SDL_PCPlaySample(addr,len);
+    	SDL_PCPlaySample((byte huge *)MEMPTR(addr),len);
 		break;
 	case sds_SoundSource:
-		SDL_SSPlaySample(addr,len);
+		SDL_SSPlaySample((byte huge *)MEMPTR(addr),len);
 		break;
 	case sds_SoundBlaster:
-		SDL_SBPlaySample(addr,len);
+		SDL_SBPlaySample((byte huge *)MEMPTR(addr),len);
 		break;
 	}
 }
@@ -1045,16 +1086,16 @@ void
 SD_StopDigitized(void)
 {
 	int	i;
+	unsigned	flags;
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	DigiLeft = 0;
-	DigiNextAddr = nil;
+	DigiNextAddr = 0;
 	DigiNextLen = 0;
 	DigiMissed = false;
 	DigiPlaying = false;
-	DigiNumber = DigiPriority = 0;
+	DigiPriority = 0; DigiNumber = 0;	// not chained: volatile
 	SoundPositioned = false;
 	if ((DigiMode == sds_PC) && (SoundMode == sdm_PC))
 		SDL_SoundFinished();
@@ -1072,7 +1113,7 @@ asm	cli
 		break;
 	}
 
-asm	popf
+	SDL_Popf(flags);
 
 	for (i = DigiLastStart;i < DigiLastEnd;i++)
 		PM_SetPageLock(i + PMSoundStart,pml_Unlocked);
@@ -1094,7 +1135,7 @@ SD_Poll(void)
 	if (DigiMissed && DigiNextAddr)
 	{
 		SDL_PlayDigiSegment(DigiNextAddr,DigiNextLen);
-		DigiNextAddr = nil;
+		DigiNextAddr = 0;
 		DigiMissed = false;
 		if (DigiLastSegment)
 		{
@@ -1141,8 +1182,8 @@ SD_PlayDigitized(word which,int leftpos,int rightpos)
 
 	SD_SetPosition(leftpos,rightpos);
 
-	DigiPage = DigiList[(which * 2) + 0];
-	DigiLeft = DigiList[(which * 2) + 1];
+	DigiPage = ((word far *)MEMPTR(DigiList))[(which * 2) + 0];
+	DigiLeft = ((word far *)MEMPTR(DigiList))[(which * 2) + 1];
 
 	DigiLastStart = DigiPage;
 	DigiLastEnd = DigiPage + ((DigiLeft + (PMPageSize - 1)) / PMPageSize);
@@ -1161,13 +1202,13 @@ SD_PlayDigitized(word which,int leftpos,int rightpos)
 	SD_Poll();
 }
 
-void
+void __cdecl
 SDL_DigitizedDone(void)
 {
 	if (DigiNextAddr)
 	{
 		SDL_PlayDigiSegment(DigiNextAddr,DigiNextLen);
-		DigiNextAddr = nil;
+		DigiNextAddr = 0;
 		DigiMissed = false;
 	}
 	else
@@ -1181,7 +1222,7 @@ SDL_DigitizedDone(void)
 				SDL_SoundFinished();
 			}
 			else
-				DigiNumber = DigiPriority = 0;
+				{DigiPriority = 0; DigiNumber = 0;}	// not chained: volatile
 			SoundPositioned = false;
 		}
 		else
@@ -1243,7 +1284,7 @@ SDL_SetupDigi(void)
 	MM_GetPtr(&list,PMPageSize);
 	PM_CheckMainMem();
 	p = (word far *)MK_FP(PM_GetPage(ChunksInFile - 1),0);
-	_fmemcpy((void far *)list,(void far *)p,PMPageSize);
+	_fmemcpy(MEMPTR(list),(void far *)p,PMPageSize);
 	pg = PMSoundStart;
 	for (i = 0;i < PMPageSize / (sizeof(word) * 2);i++,p += 2)
 	{
@@ -1252,8 +1293,8 @@ SDL_SetupDigi(void)
 		pg += (p[1] + (PMPageSize - 1)) / PMPageSize;
 	}
 	PM_UnlockMainMem();
-	MM_GetPtr((memptr *)&DigiList,i * sizeof(word) * 2);
-	_fmemcpy((void far *)DigiList,(void far *)list,i * sizeof(word) * 2);
+	MM_GetPtr(&DigiList,i * sizeof(word) * 2);
+	_fmemcpy(MEMPTR(DigiList),MEMPTR(list),i * sizeof(word) * 2);
 	MM_FreePtr(&list);
 	NumDigi = i;
 
@@ -1268,66 +1309,74 @@ SDL_SetupDigi(void)
 //	alOut(n,b) - Puts b in AdLib card register n
 //
 ///////////////////////////////////////////////////////////////////////////
-void
+void __cdecl
 alOut(byte n,byte b)
 {
-asm	pushf
-asm	cli
+	// called from C and from the ID_SD_A.ASM ISRs (cdecl, n and b on the stack:
+	// BP-relative, so this works on whatever stack the ISR interrupted).
+	// The 700 Hz ISR's sequencer loop reads [es:di] after calling this, so it
+	// must leave ES (and DI) alone, as Borland's did: the block below uses only
+	// AL and DX, and the generated frame saves SI/DI and never touches ES
+	// (checked in the disassembly).
+	_asm {
+		pushf
+		cli
 
-asm	mov	dx,0x388
-asm	mov	al,[n]
-asm	out	dx,al
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	inc	dx
-asm	mov	al,[b]
-asm	out	dx,al
+		mov	dx,0x388
+		mov	al,n
+		out	dx,al
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		inc	dx
+		mov	al,b
+		out	dx,al
 
-asm	popf
+		popf
 
-asm	dec	dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
+		dec	dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
 
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
 
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
 
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
-asm	in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+		in	al,dx
+	}
 }
 
 #if 0
@@ -1388,13 +1437,12 @@ static void
 #endif
 SDL_ALStopSound(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
-	(long)alSound = 0;
+	alSound = 0;		// Borland: (long)alSound = 0
 	alOut(alFreqH + 0,0);
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 static void
@@ -1434,30 +1482,29 @@ SDL_ALPlaySound(AdLibSound far *sound)
 {
 	Instrument	far *inst;
 	byte		huge *data;
+	unsigned	flags;
 
 	SDL_ALStopSound();
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	alLengthLeft = sound->common.length;
 	data = sound->data;
-	data++;
-	data--;
+	data = SDL_HugeNorm(data);	// Borland: "data++; data--;" normalised it
 	alSound = (byte far *)data;
 	alBlock = ((sound->block & 7) << 2) | 0x20;
 	inst = &sound->inst;
 
 	if (!(inst->mSus | inst->cSus))
 	{
-	asm	popf
+		SDL_Popf(flags);
 		Quit("SDL_ALPlaySound() - Bad instrument");
 	}
 
 	SDL_AlSetFXInst(&alZeroInst);	// DEBUG
 	SDL_AlSetFXInst(inst);
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 #if 0
@@ -1531,15 +1578,14 @@ SDL_ALService(void)
 static void
 SDL_ShutAL(void)
 {
-asm	pushf
-asm	cli
+	unsigned	flags = SDL_PushfCli();
 
 	alOut(alEffects,0);
 	alOut(alFreqH + 0,0);
 	SDL_AlSetFXInst(&alZeroInst);
 	alSound = 0;
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -1551,15 +1597,15 @@ static void
 SDL_CleanAL(void)
 {
 	int	i;
+	unsigned	flags;
 
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	alOut(alEffects,0);
 	for (i = 1;i < 0xf5;i++)
 		alOut(i,0);
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -1595,11 +1641,13 @@ SDL_DetectAdLib(void)
 #if 0
 	SDL_Delay(TimerDelay100);
 #else
-asm	mov	dx,0x388
-asm	mov	cx,100
-usecloop:
-asm	in	al,dx
-asm	loop usecloop
+	_asm {
+		mov	dx,0x388
+		mov	cx,100
+	usecloop:
+		in	al,dx
+		loop usecloop
+	}
 #endif
 
 	status2 = readstat();
@@ -1760,7 +1808,7 @@ SDL_StartDevice(void)
 		SDL_StartAL();
 		break;
 	}
-	SoundNumber = SoundPriority = 0;
+	SoundPriority = 0; SoundNumber = 0;	// not chained: volatile
 }
 
 //	Public routines
@@ -1919,7 +1967,7 @@ SD_Startup(void)
 
 	t0OldService = getvect(8);	// Get old timer 0 ISR
 
-	LocalTime = TimeCount = alTimeCount = 0;
+	alTimeCount = 0; TimeCount = 0; LocalTime = 0;	// not chained: volatile
 
 	SD_SetSoundMode(sdm_Off);
 	SD_SetMusicMode(smm_Off);
@@ -2062,6 +2110,8 @@ SD_Default(boolean gotit,SDMode sd,SMMode sm)
 void
 SD_Shutdown(void)
 {
+	unsigned	flags;
+
 	if (!SD_Started)
 		return;
 
@@ -2076,14 +2126,13 @@ SD_Shutdown(void)
 	if (SoundSourcePresent)
 		SDL_ShutSS();
 
-	asm	pushf
-	asm	cli
+	flags = SDL_PushfCli();
 
 	SDL_SetTimer0(0);
 
 	setvect(8,t0OldService);
 
-	asm	popf
+	SDL_Popf(flags);
 
 	SD_Started = false;
 }
@@ -2157,14 +2206,14 @@ SD_PlaySound(soundnames sound)
 		}
 		else
 		{
-		asm	pushf
-		asm	cli
+			unsigned	flags = SDL_PushfCli();
+
 			if (DigiPriority && !DigiNumber)
 			{
-			asm	popf
+				SDL_Popf(flags);
 				Quit("SD_PlaySound: Priority without a sound");
 			}
-		asm	popf
+			SDL_Popf(flags);
 
 			if (s->priority < DigiPriority)
 				return(false);
@@ -2308,20 +2357,21 @@ SD_MusicOff(void)
 void
 SD_StartMusic(MusicGroup far *music)
 {
+	unsigned	flags;
+
 	SD_MusicOff();
-asm	pushf
-asm	cli
+	flags = SDL_PushfCli();
 
 	if (MusicMode == smm_AdLib)
 	{
 		sqHackPtr = sqHack = music->values;
-		sqHackSeqLen = sqHackLen = music->length;
+		sqHackSeqLen = music->length; sqHackLen = sqHackSeqLen;	// not chained: volatile
 		sqHackTime = 0;
 		alTimeCount = 0;
 		SD_MusicOn();
 	}
 
-asm	popf
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////

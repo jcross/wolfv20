@@ -3,36 +3,36 @@
 ;	Id Sound Manager assembly equates
 ;
 
-	INCLUDE	'ID_VL.EQU'	; For screen color debugging stuff
+	%include "ID_VL.EQU"	; For screen color debugging stuff
 
 ;	Modes
-sdm_Off				=	0
-sdm_PC				=	1
-sdm_AdLib			=	2
+sdm_Off				equ	0
+sdm_PC				equ	1
+sdm_AdLib			equ	2
 
-smm_Off				=	0
-smm_AdLib			=	1
+smm_Off				equ	0
+smm_AdLib			equ	1
 
-sds_Off				=	0
-sds_SoundSource		=	1
-sds_SoundBlaster	=	2
+sds_Off				equ	0
+sds_SoundSource		equ	1
+sds_SoundBlaster	equ	2
 
 ;	Stuff for the PC speaker
-pcTimer				=	42h
-pcTAccess			=	43h
-pcSpeaker			=	61h
-pcSpkBits			=	3
+pcTimer				equ	42h
+pcTAccess			equ	43h
+pcSpeaker			equ	61h
+pcSpkBits			equ	3
 
 ;	Stuff for the AdLib
 ;	Operator registers
-alChar				=	20h
-alScale				=	40h
-alAttack			=	60h
-alSus				=	80h
-alWave				=	0e0h
+alChar				equ	20h
+alScale				equ	40h
+alAttack			equ	60h
+alSus				equ	80h
+alWave				equ	0e0h
 ;	Channel registers
-alFreqL				=	0a0h
-alFreqH				=	0b0h
-alFeedCon			=	0c0h
+alFreqL				equ	0a0h
+alFreqH				equ	0b0h
+alFeedCon			equ	0c0h
 ;	Global registers
-alEffects			=	0bdh
+alEffects			equ	0bdh

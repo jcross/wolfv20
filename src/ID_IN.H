@@ -107,7 +107,6 @@ typedef	byte		ScanCode;
 #define	MDelta		11
 
 #define	MouseInt	0x33
-#define	Mouse(x)	_AX = x,geninterrupt(MouseInt)
 
 typedef	enum		{
 						demo_Off,demo_Record,demo_Playback,demo_PlayDone
@@ -153,18 +152,20 @@ typedef	struct		{
 									joyMultXH,joyMultYH;
 					} JoystickDef;
 // Global variables
-extern	boolean		Keyboard[],
-					MousePresent,
+// Keyboard, Paused, LastASCII and LastScan are written by the keyboard ISR (INL_KeyService) and
+// polled in loops: volatile, or Watcom hoists the load out of the loop (Borland always reloaded)
+extern	volatile boolean	Keyboard[];
+extern	boolean		MousePresent,
 					JoysPresent[];
-extern	boolean		Paused;
-extern	char		LastASCII;
-extern	ScanCode	LastScan;
+extern	volatile boolean	Paused;
+extern	volatile char		LastASCII;
+extern	volatile ScanCode	LastScan;
 extern	KeyboardDef	KbdDefs;
 extern	JoystickDef	JoyDefs[];
 extern	ControlType	Controls[MaxPlayers];
 
 extern	Demo		DemoMode;
-extern	byte _seg	*DemoBuffer;
+extern	memptr		DemoBuffer;	// byte _seg *
 extern	word		DemoOffset,DemoSize;
 
 // Function prototypes
@@ -175,7 +176,7 @@ extern	word		DemoOffset,DemoSize;
 // DEBUG - put names in prototypes
 extern	void		IN_Startup(void),IN_Shutdown(void),
 					IN_Default(boolean gotit,ControlType in),
-					IN_SetKeyHook(void (*)()),
+					IN_SetKeyHook(void (*)(void)),
 					IN_ClearKeysDown(void),
 					IN_ReadCursor(CursorInfo *),
 					IN_ReadControl(int,ControlInfo *),

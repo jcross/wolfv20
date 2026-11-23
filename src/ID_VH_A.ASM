@@ -1,27 +1,30 @@
-; ID_VL.ASM
+; ID_VH_A.ASM
+;
+; NASM version of id's TASM (IDEAL, MODEL MEDIUM,C) source: the same instructions, in the same
+; order. C prototype (ID_VH.H): void __cdecl VH_UpdateScreen(void).
 
-	IDEAL
-	MODEL	MEDIUM,C
+	cpu	186
 
-	INCLUDE	'ID_VL.EQU'
+	%include "ID_VL.EQU"
 
-SCREENSEG	=	0a000h
+SCREENSEG	equ	0a000h
 
-UPDATEWIDE	=	20
-UPDATEHIGH	=	13
+UPDATEWIDE	equ	20
+UPDATEHIGH	equ	13
 
-	DATASEG
+segment _DATA public class=DATA align=2
+group DGROUP _DATA
+
+extern	_bufferofs			;WORD
+extern	_displayofs			;WORD
+extern	_ylookup			;WORD
+extern	_linewidth			;WORD
+extern	_blockstarts			;WORD	;offsets from drawofs for each update block
+
+extern	_update				;BYTE
 
 
-EXTRN	bufferofs			:WORD
-EXTRN	displayofs			:WORD
-EXTRN	ylookup				:WORD
-EXTRN	linewidth			:WORD
-EXTRN	blockstarts			:WORD	;offsets from drawofs for each update block
-
-EXTRN	update				:BYTE
-
-	CODESEG
+segment ID_VH_A_TEXT public class=CODE align=1
 
 
 ;=================
@@ -30,9 +33,10 @@ EXTRN	update				:BYTE
 ;
 ;=================
 
-PROC	VH_UpdateScreen
-PUBLIC	VH_UpdateScreen
-USES	si,di
+global	_VH_UpdateScreen
+_VH_UpdateScreen:				; PROC VH_UpdateScreen, USES si,di (no args: no bp frame)
+	push	si
+	push	di
 
 	mov	dx,SC_INDEX
 	mov	ax,SC_MAPMASK+15*256
@@ -49,44 +53,46 @@ USES	si,di
 	out dx,al
 
 	mov	bx,UPDATEWIDE*UPDATEHIGH-1		; bx is the tile number
-	mov	dx,[linewidth]
+	mov	dx,[_linewidth]
 
 ;
 ; see if the tile needs to be copied
 ;
-@@checktile:
-	test	[update+bx],1
-	jnz	@@copytile
-@@next:
+.checktile:
+	test	byte [_update+bx],1
+	jnz	.copytile
+.next:
 	dec	bx
-	jns	@@checktile
+	jns	.checktile
 
 ;
 ; done
 ;
 	mov dx,GC_INDEX+1
 	in	al,dx
-	and al,NOT 3
+	and al,~3
 	or	al,0
 	out dx,al
-	ret
+	pop	di
+	pop	si
+	retf
 
 ;
 ; copy a tile
 ;
-@@copytile:
-	mov	[update+bx],0
+.copytile:
+	mov	byte [_update+bx],0
 	shl	bx,1
-	mov	si,[blockstarts+bx]
+	mov	si,[_blockstarts+bx]
 	shr	bx,1
 	mov	di,si
-	add	si,[bufferofs]
-	add	di,[displayofs]
+	add	si,[_bufferofs]
+	add	di,[_displayofs]
 
 	mov	ax,SCREENSEG
 	mov	ds,ax
 
-REPT	16
+%rep	16
 	mov	al,[si]
 	mov	[di],al
 	mov	al,[si+1]
@@ -97,14 +103,8 @@ REPT	16
 	mov	[di+3],al
 	add	si,dx
 	add	di,dx
-ENDM
+%endrep
 
 	mov	ax,ss
 	mov	ds,ax
-	jmp	@@next
-
-ENDP
-
-
-	END
-
+	jmp	.next

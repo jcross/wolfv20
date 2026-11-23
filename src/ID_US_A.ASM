@@ -1,5 +1,9 @@
-IDEAL
-MODEL	MEDIUM,C
+; ID_US_A.ASM
+;
+; NASM version of id's TASM (IDEAL, MODEL MEDIUM,C) source: the same instructions, in the same
+; order. C prototypes (ID_US.H): void __cdecl US_InitRndT(boolean), int __cdecl US_RndT(void).
+
+	cpu	186
 
 ;	Assembly portion of the User Mgr. This is just John Carmack's table
 ;		driven pseudo-random number generator, and we put it in the User Mgr
@@ -12,11 +16,17 @@ MODEL	MEDIUM,C
 ;
 ;============================================================================
 
-	FARDATA
+; TASM's FARDATA: a private, paragraph-aligned far segment. It is a group of its own, so that
+; wlink does not pack it into the frame of another far segment: rndindex stays at offset 0 and
+; rndtable at 2 (US_RndT indexes [es:bx+2]), as with TLINK.
+segment FAR_DATA private class=FAR_DATA align=16
+group US_A_FARGROUP FAR_DATA
 
-rndindex	dw	?
+rndindex	dw	0
 
-rndtable db    0,   8, 109, 220, 222, 241, 149, 107,  75, 248, 254, 140,  16,  66
+global	_rndtable
+_rndtable:
+	db    0,   8, 109, 220, 222, 241, 149, 107,  75, 248, 254, 140,  16,  66
 	db   74,  21, 211,  47,  80, 242, 154,  27, 205, 128, 161,  89,  77,  36
 	db   95, 110,  85,  48, 212, 140, 211, 249,  22,  79, 200,  50,  28, 188
 	db   52, 140, 202, 120,  68, 145,  62,  70, 184, 190,  91, 197, 152, 224
@@ -36,11 +46,10 @@ rndtable db    0,   8, 109, 220, 222, 241, 149, 107,  75, 248, 254, 140,  16,  6
 	db  197, 242,  98,  43,  39, 175, 254, 145, 190,  84, 118, 222, 187, 136
 	db  120, 163, 236, 249
 
-PUBLIC	rndtable
 
-	CODESEG
+segment ID_US_A_TEXT public class=CODE align=1
 
-LastRnd		dw	?
+LastRnd		dw	0
 
 ;=================================================
 ;
@@ -50,30 +59,38 @@ LastRnd		dw	?
 ;
 ;=================================================
 
-PROC	US_InitRndT randomize:word
-	uses	si,di
-	public	US_InitRndT
+global	_US_InitRndT
+_US_InitRndT:					; PROC US_InitRndT randomize:word, uses si,di
+	push	bp
+	mov	bp,sp
+	push	si
+	push	di
+%define randomize	bp+6
 
-	mov	ax,SEG rndtable
+	mov	ax,SEG _rndtable
 	mov	es,ax
 
 	mov	ax,[randomize]
 	or	ax,ax
-	jne	@@timeit		;if randomize is true, really random
+	jne	.timeit			;if randomize is true, really random
 
 	mov	dx,0			;set to a definite value
-	jmp	@@setit
+	jmp	short .setit
+	nop				; TASM's forward jmp: EB xx 90
 
-@@timeit:
+.timeit:
 	mov	ah,2ch
 	int	21h			;GetSystemTime
 	and	dx,0ffh
 
-@@setit:
+.setit:
 	mov	[es:rndindex],dx
-	ret
+	pop	di
+	pop	si
+	pop	bp
+	retf
 
-ENDP
+%undef randomize
 
 ;=================================================
 ;
@@ -82,20 +99,15 @@ ENDP
 ; Exit : AX = value
 ;
 ;=================================================
-PROC	US_RndT
-	public	US_RndT
 
-	mov	ax,SEG rndtable
+global	_US_RndT
+_US_RndT:
+	mov	ax,SEG _rndtable
 	mov	es,ax
 	mov	bx,[es:rndindex]
 	inc	bx
 	and	bx,0ffh
 	mov	[es:rndindex],bx
-	mov	al,[es:rndtable+BX]
+	mov	al,[es:bx+(_rndtable-rndindex)]	; TASM knew the offset (2): disp8
 	xor	ah,ah
-	ret
-
-ENDP
-
-END
-
+	retf
