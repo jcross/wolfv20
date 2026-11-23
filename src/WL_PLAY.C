@@ -38,6 +38,7 @@ int			extravbls;
 
 byte		tilemap[MAPSIZE][MAPSIZE];	// wall values only
 byte		spotvis[MAPSIZE][MAPSIZE];
+byte		spotstamp;					// T09: the current frame's spotvis value (WL_DEF.H)
 objtype		*actorat[MAPSIZE][MAPSIZE];
 
 //

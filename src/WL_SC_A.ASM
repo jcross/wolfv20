@@ -33,9 +33,35 @@ extern	_mask1			;BYTE
 extern	_mask2			;BYTE
 extern	_mask3			;BYTE
 
+;
+; T20: the scalers are the shared compact ones (WL_SCALE.C
+; BuildCompactCode): "stosb / add di,cx" per pixel, CX = SCREENBWIDE-1, and DI moves. Before
+; each call DI = column + rowofs[start] (the row of the first pixel at codeofs[start]); the
+; byte the RETF replaces is kept in AH (the scaler changes only AL, DI). The scaler segment is
+; kept in DX on the one-byte path (DX is free after its OUT) and reloaded from linescale+2 on the
+; others (CX holds the stride now).
+;
+SCREENBWIDE	equ	80
+ROWOFS		equ	65*4			; t_compscale.rowofs, from codeofs
+
+%macro S2TOPSI 0
+	mov	si,[ds:bp+2]
+%endmacro
+%macro S2SAVE 0
+	push	di
+%endmacro
+%macro S2REST 0
+	pop	di
+%endmacro
+
+segment _DATA
+scbase		dw	0				; screen offset of row 0 of this column
+scscreen	dw	SCREENSEG
 
 segment WL_SC_A_TEXT public class=CODE align=1
 
+; (a macro, expanded once below)
+%macro T20SCALELINE 0
 global	_ScaleLine
 _ScaleLine:
 	push	bp
@@ -43,19 +69,21 @@ _ScaleLine:
 	push	si
 	push	di
 
-	mov	cx,[_linescale+2]
-	mov	es,cx						; segment of scaler
+	mov	es,[_linescale+2]			; segment of scaler
 
 	mov bp,[_linecmds]
 	mov	dx,SC_INDEX+1				; to set SC_MAPMASK
 
 	mov	bx,[_slinex]
+%define SLW [_slinewidth]
 	mov	di,bx
 	shr	di,2						; X in bytes
 	add	di,[_bufferofs]
-	and	bx,strict word 3			; (Borland's imm16 form)
+	mov	[scbase],di
+	and	bx,strict word 3
 	shl	bx,3
-	add	bx,[_slinewidth]			; bx = (pixel*8+pixwidth)
+	add	bx,SLW						; bx = (pixel*8+pixwidth)
+	mov	cx,SCREENBWIDE-1			; stride for the scaler
 	mov	al,[_mapmasks3-1+bx]		; -1 because pixwidth of 1 is first
 	mov	ds,[_linecmds+2]
 	or	al,al
@@ -77,21 +105,23 @@ _ScaleLine:
 	mov	bx,[ds:bp]					; table location of rtl to patch
 	or	bx,bx
 	jz	.linedone					; 0 signals end of segment list
-	mov	bx,[es:bx]
-	mov	dl,[es:bx]					; save old value
-	mov	byte [es:bx],OP_RETF		; patch a RETF in
 	mov	si,[ds:bp+4]				; table location of entry spot
 	mov	ax,[es:si]
 	mov	[ss:_linescale],ax			; call here to start scaling
-	mov	si,[ds:bp+2]				; corrected top of shape for this segment
+	mov	di,[es:si+ROWOFS]			; row of the first pixel there
+	add	di,[ss:scbase]
+	mov	bx,[es:bx]
+	mov	ah,[es:bx]					; save old value (the scaler keeps AH)
+	mov	byte [es:bx],OP_RETF		; patch a RETF in
+	S2TOPSI							; SI = corrected top of shape for this segment
 	add	bp,6						; next segment list
 
-	mov	ax,SCREENSEG
-	mov	es,ax
+	mov	dx,es						; segment of scaler (DX is free after the OUT)
+	mov	es,[ss:scscreen]
 	call	far [ss:_linescale]		; scale the segment of pixels
 
-	mov	es,cx						; segment of scaler
-	mov	[es:bx],dl					; unpatch the RETF
+	mov	es,dx						; segment of scaler
+	mov	[es:bx],ah					; unpatch the RETF
 	jmp	.scalesingle				; do the next segment
 
 
@@ -119,28 +149,30 @@ _ScaleLine:
 	mov	bx,[ds:bp]					; table location of rtl to patch
 	or	bx,bx
 	jz	.linedone					; 0 signals end of segment list
-	mov	bx,[es:bx]
-	mov	cl,[es:bx]					; save old value
-	mov	byte [es:bx],OP_RETF		; patch a RETF in
 	mov	si,[ds:bp+4]				; table location of entry spot
 	mov	ax,[es:si]
 	mov	[ss:_linescale],ax			; call here to start scaling
-	mov	si,[ds:bp+2]				; corrected top of shape for this segment
+	mov	di,[es:si+ROWOFS]			; row of the first pixel there
+	add	di,[ss:scbase]
+	mov	bx,[es:bx]
+	mov	ah,[es:bx]					; save old value (the scaler keeps AH)
+	mov	byte [es:bx],OP_RETF		; patch a RETF in
+	S2TOPSI							; SI = corrected top of shape for this segment
 	add	bp,6						; next segment list
 
-	mov	ax,SCREENSEG
-	mov	es,ax
+	mov	es,[ss:scscreen]
 	mov	al,[ss:_mask1]
 	out	dx,al						; set map mask register
+	S2SAVE
 	call	far [ss:_linescale]		; scale the segment of pixels
+	S2REST
 	inc	di
 	mov	al,[ss:_mask2]
 	out	dx,al						; set map mask register
 	call	far [ss:_linescale]		; scale the segment of pixels
-	dec	di
 
 	mov	es,[ss:_linescale+2]		; segment of scaler
-	mov	[es:bx],cl					; unpatch the RETF
+	mov	[es:bx],ah					; unpatch the RETF
 	jmp	.scaledouble				; do the next segment
 
 
@@ -159,37 +191,36 @@ _ScaleLine:
 	mov	bx,[ds:bp]					; table location of rtl to patch
 	or	bx,bx
 	jz	.linedone					; 0 signals end of segment list
-	mov	bx,[es:bx]
-	mov	cl,[es:bx]					; save old value
-	mov	byte [es:bx],OP_RETF		; patch a RETF in
 	mov	si,[ds:bp+4]				; table location of entry spot
 	mov	ax,[es:si]
 	mov	[ss:_linescale],ax			; call here to start scaling
-	mov	si,[ds:bp+2]				; corrected top of shape for this segment
+	mov	di,[es:si+ROWOFS]			; row of the first pixel there
+	add	di,[ss:scbase]
+	mov	bx,[es:bx]
+	mov	ah,[es:bx]					; save old value (the scaler keeps AH)
+	mov	byte [es:bx],OP_RETF		; patch a RETF in
+	S2TOPSI							; SI = corrected top of shape for this segment
 	add	bp,6						; next segment list
 
-	mov	ax,SCREENSEG
-	mov	es,ax
+	mov	es,[ss:scscreen]
 	mov	al,[ss:_mask1]
 	out	dx,al						; set map mask register
+	S2SAVE
 	call	far [ss:_linescale]		; scale the segment of pixels
+	S2REST
 	inc	di
 	mov	al,[ss:_mask2]
 	out	dx,al						; set map mask register
+	S2SAVE
 	call	far [ss:_linescale]		; scale the segment of pixels
+	S2REST
 	inc	di
 	mov	al,[ss:_mask3]
 	out	dx,al						; set map mask register
 	call	far [ss:_linescale]		; scale the segment of pixels
-	dec	di
-	dec	di
 
 	mov	es,[ss:_linescale+2]		; segment of scaler
-	mov	[es:bx],cl					; unpatch the RETF
+	mov	[es:bx],ah					; unpatch the RETF
 	jmp	.scaletriple				; do the next segment
-
-; (Borland's unreachable function epilogue followed here: pop di / pop si / pop bp / ret)
-	pop	di
-	pop	si
-	pop	bp
-	retf
+%endmacro
+	T20SCALELINE

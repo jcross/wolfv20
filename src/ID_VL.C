@@ -390,8 +390,6 @@ void VL_SetPalette (byte far *palette)
 	mov	dx,PEL_DATA
 	lds	si,[palette]
 
-	test	word ptr [ss:fastpalette],1
-	jz	slowset
 //
 // set palette fast for cards that can take it
 //

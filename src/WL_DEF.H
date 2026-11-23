@@ -918,6 +918,10 @@ extern	byte		*nearmapylookup[MAPSIZE];
 
 extern	byte		tilemap[MAPSIZE][MAPSIZE];	// wall values only
 extern	byte		spotvis[MAPSIZE][MAPSIZE];
+// T09: spotvis holds the stamp of the frame that last saw a tile, not 0/1. A tile is visible this
+// frame when its entry equals spotstamp (1..255). ThreeDRefresh clears the array only when the
+// stamp wraps (once every 255 frames), instead of every frame.
+extern	byte		spotstamp;
 extern	objtype		*actorat[MAPSIZE][MAPSIZE];
 
 #define UPDATESIZE			(UPDATEWIDE*UPDATEHIGH)
@@ -1055,10 +1059,15 @@ void	CalcTics (void);
 void	FixOfs (void);
 void	ThreeDRefresh (void);
 void  FarScalePost (void);
-void  __cdecl ScalePost (void);		// WL_DR_A.ASM
+// T08: ScalePost is near (WL_DR_A.ASM puts it in WL_DRAW_TEXT, the segment of its callers) and
+// keeps only SI, BP, DS and SS. (The Hit* functions keep their texture offset in SI across the
+// call; with SI not kept, Watcom gives each of them a BP frame and a stack slot instead.)
+void  __near ScalePost (void);
+#pragma aux ScalePost "_*" parm [] modify exact [ax bx cx dx di es];
 void  __cdecl AsmRefresh (void);	// WL_DR_A.ASM
 // called from AsmRefresh
-#define HITFN	__cdecl
+// T08=2: AsmRefresh is in WL_DRAW_TEXT too and calls these near
+#define HITFN	__near __cdecl
 void  HITFN HitVertWall (void);
 void  HITFN HitHorizWall (void);
 void  HITFN HitHorizDoor (void);
@@ -1115,6 +1124,8 @@ typedef struct
 {
 	unsigned	codeofs[65];
 	unsigned	width[65];
+	unsigned	rowofs[65];		// T20: DI offset (row*SCREENBWIDE) of the first pixel the code
+							// at codeofs[src] writes (ScaleLine sets DI from it)
 	byte		code[];
 }	t_compscale;
 

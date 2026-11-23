@@ -44,7 +44,7 @@ SC_INDEX	equ	03C4h
 ; a drawn ray: its Hit* routine, then its wallheight to the other columns of its group (the
 ; sprites clip against wallheight per column)
 %macro HITCALL 1
-	call	far %1
+	call	%1					; T08=2: the Hit* functions are near (WL_DRAW_TEXT)
 %endmacro
 
 ;============================================================================
@@ -68,6 +68,7 @@ extern	_viewwidth		;WORD
 
 extern	_tilemap		;BYTE
 extern	_spotvis		;BYTE
+extern	_spotstamp		;BYTE: T09, this frame's spotvis value (patched into the two marks)
 extern	_pixelangle		;WORD
 
 
@@ -123,7 +124,7 @@ extern	_mapmasks3		;BYTE [4][8]
 ; defined once, near the top of this file: a second definition here would replace the first.
 
 ; TASM's MODEL MEDIUM code segment is word aligned; EVEN relies on it
-segment WL_DR_A_TEXT public class=CODE align=2
+segment WL_DRAW_TEXT public class=CODE align=2
 
 extern	_HitHorizWall		;FAR
 extern	_HitVertWall		;FAR
@@ -239,569 +240,7 @@ align	2
 
 
 
-
-;============================
-;
-; AsmRefresh
-;
-;
-;============================
-
-global	_AsmRefresh
-_AsmRefresh:					; PROC AsmRefresh (no args: no bp frame)
-
-	push	si
-	push	di
-	push	bp
-
-
-	mov	word [_pixx],0
-;---------------------------------------------------------------------------
-;
-; Setup to trace a ray through pixx view pixel
-;
-; CX : angle of the ray through pixx
-; ES : points to segment of finetangent array for this block of code
-;
-; Upon entrance to initialize block
-;
-; BX : xpartial
-; BP : ypartial
-;
-;---------------------------------------------------------------------------
-	align	2
-pixxloop:
-	mov	ax,SEG _finetangent
-	mov	es,ax
-	mov	cx,[_midangle]			; center of view area
-	mov	bx,[_pixx]
-	shl	bx,1
-	add	cx,[_pixelangle+bx]		; delta for this pixel
-	cmp	cx,0
-	jge	not0
-;----------
-;
-; -90 - -1 degree arc
-;
-;----------
-	add	cx,FINEANGLES			; -90 is the same as 270
-	jmp	entry360
-
-not0:
-	cmp	cx,DEG90
-	jge	not90
-;----------
-;
-; 0-89 degree arc
-;
-;----------
-entry90:
-	mov	word [_xtilestep],1			; xtilestep = 1
-	mov	word [_ytilestep],-1			; ytilestep = -1
-	mov	byte [cs:horizop],OP_JGE	; patch a jge in
-	mov	byte [cs:vertop],OP_JLE		; patch a jle in
-	mov	bx,DEG90-1
-	sub	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx]
-	mov	dx,[es:bx+2]
-	mov	[_xstep],ax
-	mov	[_xstep+2],dx		; xstep = finetangent[DEG90-1-angle]
-	mov	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx]
-	mov	dx,[es:bx+2]
-	neg	dx
-	neg	ax
-	sbb	dx,0
-	mov	[_ystep],ax
-	mov	[_ystep+2],dx		; ystep = -finetangent[_angle]
-
-	mov	bx,[_xpartialup]			; xpartial = xpartialup
-	mov	bp,[_ypartialdown]		; ypartial = ypartialdown
-	jmp	initvars
-
-not90:
-	cmp	cx,DEG180
-	jge	not180
-;----------
-;
-; 90-179 degree arc
-;
-;----------
-	mov	ax,-1
-	mov	[_xtilestep],ax			; xtilestep = -1
-	mov	[_ytilestep],ax			; ytilestep = -1
-	mov	byte [cs:horizop],OP_JLE	; patch a jle in
-	mov	byte [cs:vertop],OP_JLE		; patch a jle in
-
-	mov	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx-DEG90*4]
-	mov	dx,[es:bx+2-DEG90*4]
-	neg	dx
-	neg	ax
-	sbb	dx,0
-	mov	[_xstep],ax
-	mov	[_xstep+2],dx		; xstep = -finetangent[angle-DEG90]
-	mov	bx,DEG180-1
-	sub	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx]
-	mov	dx,[es:bx+2]
-	neg	dx
-	neg	ax
-	sbb	dx,0
-	mov	[_ystep],ax
-	mov	[_ystep+2],dx		; ystep = -finetangent[DEG180-1-angle]
-
-	mov	bx,[_xpartialdown]		; xpartial = xpartialdown
-	mov	bp,[_ypartialdown]		; ypartial = ypartialdown
-	jmp	initvars
-
-not180:
-	cmp	cx,DEG270
-	jge	not270
-;----------
-;
-; 180-269 degree arc
-;
-;----------
-	mov	word [_xtilestep],-1			; xtilestep = -1
-	mov	word [_ytilestep],1			; ytilestep = 1
-	mov	byte [cs:horizop],OP_JLE	; patch a jle in
-	mov	byte [cs:vertop],OP_JGE		; patch a jge in
-
-	mov	bx,DEG270-1
-	sub	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx]
-	mov	dx,[es:bx+2]
-	neg	dx
-	neg	ax
-	sbb	dx,0
-	mov	[_xstep],ax
-	mov	[_xstep+2],dx		; xstep = -finetangent[DEG270-1-angle]
-	mov	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx-DEG180*4]
-	mov	dx,[es:bx+2-DEG180*4]
-	mov	[_ystep],ax
-	mov	[_ystep+2],dx		; ystep = finetangent[angle-DEG180]
-
-	mov	bx,[_xpartialdown]		; xpartial = xpartialdown
-	mov	bp,[_ypartialup]			; ypartial = ypartialup
-	JMPF	initvars
-
-
-not270:
-	cmp	cx,DEG360
-	jge	not360
-;----------
-;
-; 270-359 degree arc
-;
-;----------
-entry360:
-	mov	ax,1
-	mov	[_xtilestep],ax			; xtilestep = 1
-	mov	[_ytilestep],ax			; ytilestep = 1
-	mov	byte [cs:horizop],OP_JGE	; patch a jge in
-	mov	byte [cs:vertop],OP_JGE		; patch a jge in
-
-	mov	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx-DEG270*4]
-	mov	dx,[es:bx+2-DEG270*4]
-	mov	[_xstep],ax
-	mov	[_xstep+2],dx		; xstep = finetangent[angle-DEG270]
-	mov	bx,DEG360-1
-	sub	bx,cx
-	shl	bx,2
-	mov	ax,[es:bx]
-	mov	dx,[es:bx+2]
-	mov	[_ystep],ax
-	mov	[_ystep+2],dx		; ystep = finetangent[DEG360-1-angle]
-
-	mov	bx,[_xpartialup]			; xpartial = xpartialup
-	mov	bp,[_ypartialup]			; ypartial = ypartialup
-	JMPF	initvars
-
-
-not360:
-;----------
-;
-; 360-449 degree arc
-;
-;----------
-	sub	cx,FINEANGLES			; -449 is the same as 89
-	jmp	entry90
-
-;---------------------------------------------------------------------------
-;
-; initialise variables for intersection testing
-;
-;---------------------------------------------------------------------------
-initvars:
-	call	xpartialbyystep	; xpartial is in BX
-	add	ax,[_viewy]
-	adc	dx,[_viewy+2]
-	mov	[_yintercept],ax
-	mov	[_yintercept+2],dx
-
-	mov	si,[_focaltx]
-	add	si,[_xtilestep]
-	mov	[_xtile],si					; xtile = focaltx+xtilestep
-	shl	si,6
-	add	si,dx						; xspot = (xtile<<6) + yinttile
-
-
-	call	ypartialbyxstep	; ypartial is in BP
-	add	ax,[_viewx]
-	adc	dx,[_viewx+2]
-	mov	[_xintercept],ax
-	mov	cx,dx
-
-	mov	bx,[_focalty]
-	add	bx,[_ytilestep]
-	mov	bp,bx						; ytile = focalty+ytilestep
-	mov	di,dx
-	shl	di,6
-	add	di,bx						; yspot = (xinttile<<6) + ytile
-
-	mov	bx,[_xtile]
-	mov	dx,[_yintercept+2]
-	mov	ax,SCREENSEG
-	mov	es,ax						; faster than mov es,[screenseg]
-
-
-;---------------------------------------------------------------------------
-;
-; trace along this angle until we hit a wall
-;
-; CORE LOOP!
-;
-; All variables are killed when a wall is hit
-;
-; AX : scratch
-; BX : xtile
-; CX : high word of xintercept
-; DX : high word of yintercept
-; SI : xspot (yinttile<<6)+xtile (index into tilemap and spotvis)
-; DI : yspot (xinttile<<6)+ytile (index into tilemap and spotvis)
-; BP : ytile
-; ES : screenseg
-;
-;---------------------------------------------------------------------------
-
-;-----------
-;
-; check intersections with vertical walls
-;
-;-----------
-
-	align	2
-vertcheck:
-	cmp	dx,bp
-vertop:								; 0x7e = jle (ytilestep==-1)
-	jle	horizentry					; 0x7d = jge (ytilestep==1)
-vertentry:
-	test byte [_tilemap+si],0ffh		; tilehit = *((byte *)tilemap+xspot);
-	jnz	hitvert
-passvert:
-	mov	byte [_spotvis+si],1			; *((byte *)spotvis+xspot) = true;
-	add	bx,[_xtilestep]				; xtile+=xtilestep
-	mov	ax,[_ystep]
-	add	[_yintercept],ax		; yintercept += ystep
-	adc	dx,[_ystep+2]
-	mov	si,bx
-	shl	si,6
-	add	si,dx						; xspot = (xtile<<6)+yinttile
-	jmp	vertcheck
-
-	align	2
-hitvert:
-	mov	al,byte [_tilemap+si]		; tilehit = *((byte *)tilemap+xspot);
-	mov	[_tilehit],al
-	or	al,al						; set flags
-	jns	notvertdoor
-	jmp	vertdoor
-notvertdoor:
-	SKIPUNDRAWN
-	mov	word [_xintercept],0
-	mov	[_xintercept+2],bx
-	mov	[_xtile],bx
-	mov	[_yintercept+2],dx
-	mov	[_ytile],dx
-	HITCALL	_HitVertWall
-	JMPF	nextpix
-
-
-;-----------
-;
-; check intersections with horizontal walls
-;
-;-----------
-	align	2
-horizcheck:
-	cmp	cx,bx
-horizop:							; 0x7e = jle (xtilestep==-1)
-	jle	vertentry					; 0x7d = jge (xtilestep==1)
-horizentry:
-	test byte [_tilemap+di],0ffh		; tilehit = *((byte *)tilemap+yspot);
-	jnz	hithoriz
-passhoriz:
-	mov	byte [_spotvis+di],1			; *((byte *)spotvis+yspot) = true;
-	add	bp,[_ytilestep]				; ytile+=ytilestep
-	mov	ax,[_xstep]
-	add	[_xintercept],ax		; xintercept += xstep
-	adc	cx,[_xstep+2]
-	mov	di,cx
-	shl	di,6
-	add	di,bp						; yspot = (xinttile<<6)+ytile
-	jmp	horizcheck
-
-	align	2
-hithoriz:
-	mov	al,byte [_tilemap+di]		; tilehit = *((byte *)tilemap+yspot);
-	mov	[_tilehit],al
-	or	al,al						; set flags
-	js	horizdoor
-	SKIPUNDRAWN
-	mov	[_xintercept+2],cx
-	mov	[_xtile],cx
-	mov	word [_yintercept],0
-	mov	[_yintercept+2],bp
-	mov	[_ytile],bp
-	HITCALL	_HitHorizWall
-	JMPF	nextpix
-
-;---------------------------------------------------------------------------
-;
-; next pixel over
-;
-;---------------------------------------------------------------------------
-
-nextpix:
-	mov	ax,[_pixx]
-	inc	ax
-	mov	[_pixx],ax
-	cmp	ax,[_viewwidth]
-	jge	done
-	jmp	pixxloop
-done:
-	pop	bp
-	pop	di
-	pop	si
-	retf
-
-;===========================================================================
-
-;=============
-;
-; hit a special horizontal wall, so find which coordinate a door would be
-; intersected at, and check to see if the door is open past that point
-;
-;=============
-horizdoor:
-	mov	[_xtile],bx					; save off live register variables
-	mov	[_yintercept+2],dx
-
-	test al,040h      				; both high bits set == pushable wall
-	jnz	horizpushwall
-
-	mov	bx,ax
-	and	bx,7fh						; strip high bit
-	shl	bx,1                        ; index into word width door table
-
-	mov	ax,[_xstep]
-	mov	dx,[_xstep+2]
-	sar	dx,1
-	rcr ax,1						; half a step gets to door position
-
-	add	ax,[_xintercept]		; add half step to current intercept pos
-	adc	dx,cx						; CX hold high word of xintercept
-
-	cmp	cx,dx						; is it still in the same tile?
-	je	hithmid
-;
-; midpoint is outside tile, so it hit the side of the wall before a door
-;
-continuehoriz:
-	mov	bx,[_xtile]					; reload register variables
-	mov	dx,[_yintercept+2]
-	jmp	passhoriz					; continue tracing
-;
-; the trace hit the door plane at pixel position AX, see if the door is
-; closed that much
-;
-hithmid:
-	cmp	ax,[_doorposition+bx]		; position of leading edge of door
-	jb	continuehoriz
-;
-; draw the door
-;
-	SKIPUNDRAWN
-	mov	[_xintercept],ax		; save pixel intercept position
-	mov	[_xintercept+2],cx
-
-	mov	word [_yintercept],8000h		; intercept in middle of tile
-	mov	[_yintercept+2],bp
-
-	HITCALL	_HitHorizDoor
-	jmp	nextpix
-
-;============
-;
-; hit a sliding horizontal wall
-;
-;============
-
-horizpushwall:
-	mov	ax,[_xstep+2]			; multiply xstep by pwallmove (0-63)
-	mul	word [_pwallpos]
-	mov	bx,ax
-	mov	ax,[_xstep]
-	mul	word [_pwallpos]
-	add	dx,bx
-
-	sar	dx,1						; then divide by 64 to accomplish a
-	rcr ax,1						; fixed point multiplication
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-
-	add	ax,[_xintercept]		; add partial step to current intercept
-	adc	dx,cx						; CX hold high word of xintercept
-
-	cmp	cx,dx						; is it still in the same tile?
-	jne	continuehoriz				; no, it hit the side
-
-;
-; draw the pushable wall at the new height
-;
-	SKIPUNDRAWN
-	mov	[_xintercept],ax		; save pixel intercept position
-	mov	[_xintercept+2],dx
-
-	mov	[_yintercept+2],bp
-	mov	word [_yintercept],0
-
-	HITCALL	_HitHorizPWall
-	jmp	nextpix
-
-
-
-;===========================================================================
-
-;=============
-;
-; hit a special vertical wall, so find which coordinate a door would be
-; intersected at, and check to see if the door is open past that point
-;
-;=============
-vertdoor:
-	mov	[_xtile],bx					; save off live register variables
-	mov	[_yintercept+2],dx
-
-	test al,040h      				; both high bits set == pushable wall
-	jnz	vertpushwall
-
-	mov	bx,ax
-	and	bx,7fh						; strip high bit
-	shl	bx,1                        ; index into word width doorposition
-
-	mov	ax,[_ystep]
-	mov	dx,[_ystep+2]
-	sar	dx,1
-	rcr ax,1						; half a step gets to door position
-
-	add	ax,[_yintercept]		; add half step to current intercept pos
-	adc	dx,[_yintercept+2]
-
-	cmp	[_yintercept+2],dx		; is it still in the same tile?
-	je	hitvmid
-;
-; midpoint is outside tile, so it hit the side of the wall before a door
-;
-continuevert:
-	mov	bx,[_xtile]					; reload register variables
-	mov	dx,[_yintercept+2]
-	jmp	passvert					; continue tracing
-;
-; the trace hit the door plane at pixel position AX, see if the door is
-; closed that much
-;
-hitvmid:
-	cmp	ax,[_doorposition+bx]		; position of leading edge of door
-	jb	continuevert
-;
-; draw the door
-;
-	SKIPUNDRAWN
-	mov	[_yintercept],ax		; save pixel intercept position
-	mov	word [_xintercept],8000h		; intercept in middle of tile
-	mov	ax,[_xtile]
-	mov	[_xintercept+2],ax
-
-	HITCALL	_HitVertDoor
-	jmp	nextpix
-
-;============
-;
-; hit a sliding vertical wall
-;
-;============
-
-vertpushwall:
-	mov	ax,[_ystep+2]			; multiply ystep by pwallmove (0-63)
-	mul	word [_pwallpos]
-	mov	bx,ax
-	mov	ax,[_ystep]
-	mul	word [_pwallpos]
-	add	dx,bx
-
-	sar	dx,1						; then divide by 64 to accomplish a
-	rcr ax,1						; fixed point multiplication
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-	sar	dx,1
-	rcr ax,1
-
-	add	ax,[_yintercept]		; add partial step to current intercept
-	adc	dx,[_yintercept+2]
-
-	cmp	[_yintercept+2],dx		; is it still in the same tile?
-	jne	continuevert				; no, it hit the side
-
-;
-; draw the pushable wall at the new height
-;
-	SKIPUNDRAWN
-	mov	[_yintercept],ax		; save pixel intercept position
-	mov	[_yintercept+2],dx
-
-	mov	bx,[_xtile]
-	mov	[_xintercept+2],bx
-	mov	word [_xintercept],0
-
-	HITCALL	_HitVertPWall
-	jmp	nextpix
-
-
+%include "C1_DR.INC"	; C1: T05's interpolation on T06's DDA (one AsmRefresh for both)
 
 ;===========================================================================
 ;
@@ -819,72 +258,93 @@ vertpushwall:
 
 SCREENBWIDE	equ	80
 
+;===========================================================================
+;
+; ScalePost, T08: the same draws (the same scaler, map masks and screen offsets, in the same order)
+; with less glue per post:
+;	- near: it is in WL_DRAW_TEXT, the segment of all its callers (WL_DRAW.C), and its C
+;	  declaration (WL_DEF.H) is __near with "modify exact [ax bx cx dx di es]", so it saves
+;	  only BP and SI (no frame, no DI save) and returns with a near RET
+;	- the height-to-scaler lookup indexes fullscalefarcall in the call itself
+;	  (call far [bp+_fullscalefarcall]) instead of adding its address to BP
+;	- postx is read once; the 3-byte imm8 forms of AND; the common cases (height in range, a
+;	  post within one byte) fall through instead of jumping
+; The compiled scalers are called exactly as before: DS:SI source, ES:DI screen, far, and they
+; change only AL (BX, DX and BP survive them, as the original ScalePost relies on).
+;
+;===========================================================================
+
+segment WL_DRAW_TEXT					; (declared above, with AsmRefresh)
+
 global	_ScalePost
 _ScalePost:
 	push	bp
-	mov	bp,sp
 	push	si
-	push	di
 
+	mov	bx,[_postx]
+	mov	di,bx
+	shl	bx,1
+	mov	bp,[_wallheight+bx]		; fractional height (low 3 bits frac)
+	shr	bp,1
+	and	bp,byte 0fffch			; bp = heightscaler*4: (h & ~7) >> 1
+	cmp	bp,[_maxscaleshl2]
+	jg	.clamp
+.heightok:
+;
+; C1: T08's ScalePost for the compact wall scalers (SC_STOS: "stosb / add di,cx", CX = 79, DI
+; moves; SC_LODS: SI moves too), the paths of the far SC_STOS ScalePost above: the second byte's
+; mask waits in AH (the scaler keeps AH, BX, CX, DX, BP), DI (and SI) are saved around every
+; call but the last. A one-byte post saves nothing.
+;
+	mov	bx,di
+	shr	di,2					; X in bytes
+	add	di,[_bufferofs]
+	and	bx,byte 3
+	shl	bx,3					; bx = pixel*8+pixwidth
+	add	bx,[_postwidth]
 
 	mov	ax,SCREENSEG
 	mov	es,ax
-
-	mov	bx,[_postx]
-	shl	bx,1
-	mov	bp,[_wallheight+bx]		; fractional height (low 3 bits frac)
-	and	bp,strict word 0xfff8	; bp = heightscaler*4 (Borland's imm16 form)
-	shr	bp,1
-	cmp	bp,[_maxscaleshl2]
-	jle	.heightok
-	mov	bp,[_maxscaleshl2]
-.heightok:
-	add	bp,_fullscalefarcall
-	;
-	; scale a byte wide strip of wall
-	;
-	mov	bx,[_postx]
-	mov	di,bx
-	shr	di,2						; X in bytes
-	add	di,[_bufferofs]
-
-	and	bx,strict word 3			; (Borland's imm16 form)
-	shl	bx,3						; bx = pixel*8+pixwidth
-	add	bx,[_postwidth]
-
-	mov	al,[_mapmasks1-1+bx]		; -1 because no widths of 0
+	mov	al,[_mapmasks1-1+bx]	; -1 because no widths of 0
 	mov	dx,SC_INDEX+1
-	out	dx,al						; set bit mask register
+	out	dx,al					; set bit mask register
+	mov	ah,[_mapmasks2-1+bx]	; second byte (the scaler keeps AH)
+	mov	cx,SCREENBWIDE-1		; stosb adds the 1
 	lds	si,[_postsource]
-	call	far [bp]				; scale the line of pixels
-
-	mov	al,[ss:_mapmasks2-1+bx]		; -1 because no widths of 0
-	or	al,al
-	jz	.nomore
-
-	;
-	; draw a second byte for vertical strips that cross two bytes
-	;
-	inc	di
-	out	dx,al						; set bit mask register
-	call	far [bp]				; scale the line of pixels
-
-	mov	al,[ss:_mapmasks3-1+bx]		; -1 because no widths of 0
-	or	al,al
-	jz	.nomore
-	;
-	; draw a third byte for vertical strips that cross three bytes
-	;
-	inc	di
-	out	dx,al						; set bit mask register
-	call	far [bp]				; scale the line of pixels
-
-
-.nomore:
+	or	ah,ah
+	jnz	.swide
+	call	far [bp+_fullscalefarcall]	; one byte: nothing to restore
+.snomore:
 	mov	ax,ss
 	mov	ds,ax
-
-	pop	di
 	pop	si
 	pop	bp
-	retf
+	ret
+
+.clamp:
+	mov	bp,[_maxscaleshl2]
+	jmp	short .heightok
+
+.swide:
+	push	di
+	push	si
+	call	far [bp+_fullscalefarcall]	; first byte
+	pop	si
+	pop	di
+	inc	di
+	mov	al,ah
+	out	dx,al
+	mov	ah,[ss:_mapmasks3-1+bx]
+	or	ah,ah
+	jz	.slast
+	push	di
+	push	si
+	call	far [bp+_fullscalefarcall]	; second byte of three
+	pop	si
+	pop	di
+	inc	di
+	mov	al,ah
+	out	dx,al
+.slast:
+	call	far [bp+_fullscalefarcall]	; last byte
+	jmp	short .snomore

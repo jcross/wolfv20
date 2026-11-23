@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **Port to Open Watcom v2 and NASM, exact to the originals**. The release builds,
+> This revision is one stage of the repository's history: **Speed-up round 1: a raycaster for the V20, compact scalers (exact)**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -67,6 +67,7 @@ one size, and the last adds Spear of Destiny's mission packs. The short codes (T
 name the techniques; the source's comments use them.
 
 1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
+2. **Round 1**: the raycaster's loop rewritten for the V20 (T06) with ray interpolation (T05); compiled scalers in a compact encoding (T02, T03, T20); near ScalePost (T08); the visibility map cleared only when its frame stamp wraps (T09); `rep outsb` palette loads (T43).
 
 ## Building
 
@@ -91,8 +92,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-42c613730c3116972afd81c7f1304b54b246a37887f25ef0d651de95df62a91c  WOLFV20.EXE
-b3eef0b78f356707d73d582047787699e79c48085eaddc51c322b709870b7ad6  SPEARV20.EXE
+bc8efc4a9dee9e1535c08bdefc022792091f480f7bfc98310cc44ebe5100186e  WOLFV20.EXE
+698cf530c221055c3be4cea8adb32c94bf81d7d33b0e4a668408b69f4ea30da9  SPEARV20.EXE
 ```
 
 ## Credits and license

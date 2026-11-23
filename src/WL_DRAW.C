@@ -398,6 +398,9 @@ int	CalcHeight (void)
 	return transheight;
 }
 
+// Tactic T06: the same computation in registers (WL_DR_A.ASM), for the Hit* below
+int __near __cdecl T06CalcHeight (void);	// C1 with T08=2: in WL_DRAW_TEXT, near
+#define CalcHeight() T06CalcHeight()
 
 
 //==========================================================================
@@ -1047,7 +1050,57 @@ int	CalcRotate (objtype *ob)
 
 #define MAXVISABLE	50
 
-#define SPOTSET(b)	(b)
+// T09: a spotvis entry is set this frame when it holds this frame's stamp (else: when nonzero)
+#define SPOTSET(b)	((b) == stamp)
+
+//
+// T09: the actor test below (its tile, or one of the eight around it that is not a wall, seen
+// this frame), with the stamp in AL. In C the stamp lives in a stack slot (no byte register is
+// free), which costs 3 bus bytes more per test than the original compare with 0; here each test
+// is cmp al,[si+d8], one byte shorter than the original cmp byte [si+d8],0. The tests and their
+// order are the C expression's (all are reads, so the result is the same).
+//
+int SpotSeen (byte *visspot, byte *tilespot, byte stamp);
+#pragma aux SpotSeen = \
+	"cmp al,[si]"				\
+	"je short seen"				\
+	"cmp al,[si-1]"				\
+	"jne short n1"				\
+	"cmp byte ptr [di-1],0"		\
+	"je short seen"				\
+"n1: cmp al,[si+1]"				\
+	"jne short n2"				\
+	"cmp byte ptr [di+1],0"		\
+	"je short seen"				\
+"n2: cmp al,[si-65]"			\
+	"jne short n3"				\
+	"cmp byte ptr [di-65],0"	\
+	"je short seen"				\
+"n3: cmp al,[si-64]"			\
+	"jne short n4"				\
+	"cmp byte ptr [di-64],0"	\
+	"je short seen"				\
+"n4: cmp al,[si-63]"			\
+	"jne short n5"				\
+	"cmp byte ptr [di-63],0"	\
+	"je short seen"				\
+"n5: cmp al,[si+65]"			\
+	"jne short n6"				\
+	"cmp byte ptr [di+65],0"	\
+	"je short seen"				\
+"n6: cmp al,[si+64]"			\
+	"jne short n7"				\
+	"cmp byte ptr [di+64],0"	\
+	"je short seen"				\
+"n7: cmp al,[si+63]"			\
+	"jne short notseen"			\
+	"cmp byte ptr [di+63],0"	\
+	"je short seen"				\
+"notseen: xor ax,ax"			\
+	"jmp short done"			\
+"seen: mov ax,1"				\
+"done:"							\
+	parm [si] [di] [al] value [ax] modify exact [ax];
 
 typedef struct
 {
@@ -1068,6 +1121,7 @@ void DrawScaleds (void)
 
 	statobj_t	*statptr;
 	objtype		*obj;
+	register byte	stamp = spotstamp;
 
 	visptr = &vislist[0];
 
@@ -1111,15 +1165,7 @@ void DrawScaleds (void)
 		//
 		// could be in any of the nine surrounding tiles
 		//
-		if (*visspot
-		|| ( *(visspot-1) && !*(tilespot-1) )
-		|| ( *(visspot+1) && !*(tilespot+1) )
-		|| ( *(visspot-65) && !*(tilespot-65) )
-		|| ( *(visspot-64) && !*(tilespot-64) )
-		|| ( *(visspot-63) && !*(tilespot-63) )
-		|| ( *(visspot+65) && !*(tilespot+65) )
-		|| ( *(visspot+64) && !*(tilespot+64) )
-		|| ( *(visspot+63) && !*(tilespot+63) ) )
+		if (SpotSeen (visspot,tilespot,stamp))
 		{
 			obj->active = true;
 			TransformActor (obj);
@@ -1338,6 +1384,10 @@ void	ThreeDRefresh (void)
 //
 // clear out the traced array
 //
+	// T09: a new stamp marks this frame's tiles; the old entries no longer match it. The array
+	// is cleared only when the stamp wraps, so no entry can hold a stale copy of a reused stamp.
+	if (!++spotstamp)
+	{
 	_asm {
 	mov	ax,ds
 	mov	es,ax
@@ -1345,6 +1395,8 @@ void	ThreeDRefresh (void)
 	xor	ax,ax
 	mov	cx,2048							// 64*64 / 2
 	rep stosw
+	}
+		spotstamp = 1;
 	}
 
 	bufferofs += screenofs;

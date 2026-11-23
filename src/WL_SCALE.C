@@ -62,6 +62,10 @@ unsigned BuildCompScale (int height, memptr *finalspot);
 
 int			stepbytwo;
 
+static unsigned BuildCompactCode (int height, byte far *code, t_compscale far *w);
+#define WALLBLOCKS	4
+memptr		wallscalers[WALLBLOCKS];	// T02/T03: the wall scalers, code only, locked blocks of up to 64K
+static void SetupWallScalers (int maxscaleheight);
 //===========================================================================
 
 /*
@@ -135,7 +139,8 @@ void SetupScaling (int maxscaleheight)
 		MM_SetLock (&scaledirectory[i],true);
 		fullscalefarcall[i] = (unsigned)scaledirectory[i];
 		fullscalefarcall[i] <<=16;
-		fullscalefarcall[i] += ((t_compscale far *)MEMPTR(scaledirectory[i]))->codeofs[0];
+		// walls enter at the prologue (DI to the first row in view), before codeofs[0]
+		fullscalefarcall[i] += FP_OFF(&((t_compscale far *)MEMPTR(scaledirectory[i]))->code[0]);
 		if (i>=stepbytwo)
 		{
 			scaledirectory[i+1] = scaledirectory[i];
@@ -148,6 +153,7 @@ void SetupScaling (int maxscaleheight)
 	scaledirectory[0] = scaledirectory[1];
 	fullscalefarcall[0] = fullscalefarcall[1];
 
+	SetupWallScalers (maxscaleheight);	// fullscalefarcall[] -> the wall set
 
 //
 // check for oversize wall drawing
@@ -191,10 +197,64 @@ unsigned BuildCompScale (int height, memptr *finalspot)
 	int			startpix,endpix,toppix;
 
 
-	step = ((long)height<<16) / 64;
 	code = &w->code[0];
+	totalsize = FP_OFF(code) + BuildCompactCode (height,code,w);
+	MM_GetPtr (finalspot,totalsize);
+	_fmemcpy (MEMPTR(*finalspot),MEMPTR(work),totalsize);	// work may have moved
+	return totalsize;
+}
+
+
+/*
+========================
+=
+= BuildCompactCode (T02, T03, T20)
+=
+= Compiles the scaler for [height] at code (code == NULL: only count the bytes).
+= The same pixels as BuildCompScale, in the same order; only the encoding
+= differs. Returns the code size.
+=
+= w != NULL (T20): also fills codeofs[], width[] and rowofs[] of w; the
+= offsets are relative to w (code is &w->code[0]).
+=
+= Call with (T02, T20, T03=2)    (T03=1)
+= ---------                      -------
+= DS:SI  texels                  ES:SI  texels
+= ES:DI  screen column, row 0    DS:DI  screen column, row 0
+= CX     SCREENBWIDE-1
+=
+= The T02/T20/T03=2 code changes AL and DI (T03=2 also SI); T03=1 only AL.
+=
+========================
+*/
+
+#define EMIT(b)		{ if (code) code[pos] = (b); pos++; }
+#define EMITW(v)	{ EMIT((v)&0xff); EMIT((unsigned)(v)>>8); }
+
+static unsigned BuildCompactCode (int height, byte far *code, t_compscale far *w)
+{
+	long		fix,step;
+	unsigned	src,pos,base,lastadd;
+	int			startpix,endpix,toppix,row;
+	int			cur,d;		// texel SI points at, relative to the column; -1 before the first
+
+	step = ((long)height<<16) / 64;
 	toppix = (viewheight-height)/2;
 	fix = 0;
+	pos = 0;
+	lastadd = 0;
+	base = w ? FP_OFF(code) : 0;
+	cur = -1;
+
+//
+// add di,top*SCREENBWIDE: DI to the first row in view (walls enter here;
+// sprites enter at codeofs[src] with DI set from rowofs[src])
+//
+	if (toppix > 0)
+	{
+		EMIT(0x81); EMIT(0xc7);
+		EMITW(toppix*SCREENBWIDE);
+	}
 
 	for (src=0;src<=64;src++)
 	{
@@ -202,19 +262,23 @@ unsigned BuildCompScale (int height, memptr *finalspot)
 		fix += step;
 		endpix = fix>>16;
 
-		if (endpix>startpix)
-			w->width[src] = endpix-startpix;
-		else
-			w->width[src] = 0;
+		if (w)
+		{
+			if (endpix>startpix)
+				w->width[src] = endpix-startpix;
+			else
+				w->width[src] = 0;
+			w->codeofs[src] = base+pos;
+			// rows are contiguous: the next pixel written is this texel's first
+			// row in view (or none, past the bottom)
+			row = startpix+toppix;
+			if (row < 0)
+				row = 0;
+			if (row > viewheight)
+				row = viewheight;
+			w->rowofs[src] = row*SCREENBWIDE;
+		}
 
-//
-// mark the start of the code
-//
-		w->codeofs[src] = FP_OFF(code);
-
-//
-// compile some code if the source pixel generates any screen pixels
-//
 		startpix+=toppix;
 		endpix+=toppix;
 
@@ -222,11 +286,37 @@ unsigned BuildCompScale (int height, memptr *finalspot)
 			continue;
 
 	//
-	// mov al,[si+src]
+	// load the texel
 	//
-		*code++ = 0x8a;
-		*code++ = 0x44;
-		*code++ = src;
+		if (w)
+		{
+			EMIT(0x8a); EMIT(0x44); EMIT(src);			// C1: the shared set (sprites) is T02's
+		}
+		else
+		if (cur < 0)
+		{
+			if (src)
+			{
+				EMIT(0x83); EMIT(0xc6); EMIT(src);		// add si,src (first texel in view)
+			}
+			EMIT(0xac);								// lodsb
+			cur = src+1;
+		}
+		else
+		{
+			d = src-cur;
+			if (d <= 2)
+			{
+				for ( ; d>0 ; d--)
+					EMIT(0x46);							// inc si
+				EMIT(0xac);								// lodsb
+				cur = src+1;
+			}
+			else
+			{
+				EMIT(0x8a); EMIT(0x44); EMIT(d);		// mov al,[si+d]
+			}
+		}
 
 		for (;startpix<endpix;startpix++)
 		{
@@ -235,36 +325,106 @@ unsigned BuildCompScale (int height, memptr *finalspot)
 			if (startpix < 0)
 				continue;					// not into the view area
 
-		//
-		// mov [es:di+heightofs],al
-		//
-			*code++ = 0x26;
-			*code++ = 0x88;
-			*code++ = 0x85;
-			*(unsigned far *)code = startpix*SCREENBWIDE;
-			code += 2;
+			EMIT(0xaa);									// stosb
+			EMIT(0x01); EMIT(0xcf);						// add di,cx
+			lastadd = pos;
 		}
-
 	}
 
 //
-// retf
+// no add di,cx after the last pixel
 //
-	*code++ = 0xcb;
+	if (lastadd && lastadd == pos)
+	{
+		pos -= 2;
+		if (w)
+			for (src=0;src<=64;src++)
+				if (w->codeofs[src] > base+pos)
+					w->codeofs[src] = base+pos;
+	}
 
-	totalsize = FP_OFF(code);
-	MM_GetPtr (finalspot,totalsize);
-	_fmemcpy (MEMPTR(*finalspot),MEMPTR(work),totalsize);	// work may have moved
-
-	return totalsize;
+	EMIT(OP_RETF);								// retf
+	return pos;
 }
-
 
 
 
 #define WALLCODE(h,c)	BuildCompactCode (h,c,NULL)
 
 
+/*
+========================
+=
+= SetupWallScalers (T02, T03)
+=
+= Compiles the wall scalers (code only, no tables) for the heights
+= SetupScaling builds, one after another in locked blocks of up to 64K
+= (one block for T02 and T03=2, two for T03=1), and points
+= fullscalefarcall[] at them. scaledirectory[] keeps the original scalers
+= for the sprites. maxscaleheight is already halved.
+=
+========================
+*/
+
+static void SetupWallScalers (int maxscaleheight)
+{
+	int			i,b;
+	unsigned	size,ofs;
+	unsigned	blocksize[WALLBLOCKS];
+
+	for (b=0;b<WALLBLOCKS;b++)
+	{
+		if (wallscalers[b])
+			MM_FreePtr (&wallscalers[b]);
+		blocksize[b] = 0;
+	}
+
+//
+// sizes: a new block when the next scaler would not fit in 64K
+//
+	b = 0;
+	for (i=1;i<=maxscaleheight;i++)
+	{
+		size = WALLCODE (i*2,NULL);
+		if ((long)blocksize[b]+size > 0xfff0)
+			b++;
+		if (b >= WALLBLOCKS)
+			Quit ("SetupWallScalers: too many blocks");
+		blocksize[b] += size;
+		if (i>=stepbytwo)
+			i += 2;
+	}
+
+	for (b=0;b<WALLBLOCKS && blocksize[b];b++)
+	{
+		MM_GetPtr (&wallscalers[b],blocksize[b]);
+		MM_SetLock (&wallscalers[b],true);
+	}
+
+//
+// compile them, in the same order
+//
+	b = 0;
+	ofs = 0;
+	for (i=1;i<=maxscaleheight;i++)
+	{
+		size = WALLCODE (i*2,NULL);
+		if ((long)ofs+size > blocksize[b])
+		{
+			b++;
+			ofs = 0;
+		}
+		fullscalefarcall[i] = ((long)wallscalers[b]<<16) + ofs;
+		ofs += WALLCODE (i*2,(byte far *)MEMPTR(wallscalers[b])+ofs);
+		if (i>=stepbytwo)
+		{
+			fullscalefarcall[i+1] = fullscalefarcall[i];
+			fullscalefarcall[i+2] = fullscalefarcall[i];
+			i+=2;
+		}
+	}
+	fullscalefarcall[0] = fullscalefarcall[1];
+}
 
 
 /*
