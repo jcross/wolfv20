@@ -485,6 +485,8 @@ unsigned	postwidth;
 	difference of the low words, so a 16-bit shift gives the same value. Watcom shifts a long
 	with a 4-pass sar/rcr/loop (37 bytes fetched); an unsigned takes one 186 "shr r,4".
 */
+#define TEXCOL(x)		(((unsigned)(x)>>4)&0xfc0)
+#define TEXCOLD(x,d)	((((unsigned)(x)-(d))>>4)&0xfc0)
 
 
 // ScalePost (VGA version) is in WL_DR_A.ASM: it uses BP as a general register
@@ -511,7 +513,7 @@ void HITFN HitVertWall (void)
 	int			wallpic;
 	unsigned	texture;
 
-	texture = (yintercept>>4)&0xfc0;
+	texture = TEXCOL(yintercept);
 	if (xtilestep == -1)
 	{
 		texture = 0xfc0-texture;
@@ -583,7 +585,7 @@ void HITFN HitHorizWall (void)
 	int			wallpic;
 	unsigned	texture;
 
-	texture = (xintercept>>4)&0xfc0;
+	texture = TEXCOL(xintercept);
 	if (ytilestep == -1)
 		yintercept += TILEGLOBAL;
 	else
@@ -652,7 +654,7 @@ void HITFN HitHorizDoor (void)
 	unsigned	texture,doorpage,doornum;
 
 	doornum = tilehit&0x7f;
-	texture = ( (xintercept-doorposition[doornum]) >> 4) &0xfc0;
+	texture = TEXCOLD(xintercept,doorposition[doornum]);
 
 	wallheight[pixx] = CalcHeight();
 
@@ -719,7 +721,7 @@ void HITFN HitVertDoor (void)
 	unsigned	texture,doorpage,doornum;
 
 	doornum = tilehit&0x7f;
-	texture = ( (yintercept-doorposition[doornum]) >> 4) &0xfc0;
+	texture = TEXCOLD(yintercept,doorposition[doornum]);
 
 	wallheight[pixx] = CalcHeight();
 
@@ -789,7 +791,7 @@ void HITFN HitHorizPWall (void)
 	int			wallpic;
 	unsigned	texture,offset;
 
-	texture = (xintercept>>4)&0xfc0;
+	texture = TEXCOL(xintercept);
 	offset = pwallpos<<10;
 	if (ytilestep == -1)
 		yintercept += TILEGLOBAL-offset;
@@ -852,7 +854,7 @@ void HITFN HitVertPWall (void)
 	int			wallpic;
 	unsigned	texture,offset;
 
-	texture = (yintercept>>4)&0xfc0;
+	texture = TEXCOL(yintercept);
 	offset = pwallpos<<10;
 	if (xtilestep == -1)
 	{

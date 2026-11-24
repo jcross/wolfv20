@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **Speed-up round 2: sprites in assembly, a lean music interrupt (exact)**. The release builds,
+> This revision is one stage of the repository's history: **Speed-up round 3: the raycaster again, scalers, game logic, memory (exact)**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -69,6 +69,7 @@ name the techniques; the source's comments use them.
 1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
 2. **Round 1**: the raycaster's loop rewritten for the V20 (T06) with ray interpolation (T05); compiled scalers in a compact encoding (T02, T03, T20); near ScalePost (T08); the visibility map cleared only when its frame stamp wraps (T09); `rep outsb` palette loads (T43).
 3. **Round 2**: a sprite's column walk and ScaleLine in one assembly routine (T21A); cheaper sprite visibility tests (T21, T21B); a lean 700 Hz music interrupt (T50).
+4. **Round 3**: the raycaster, second round (R2: records in place, wall hits in assembly, CalcHeight cached per face, doorways filled, T42B); wall scalers with SS on the screen, sprite texels with `lodsb` (S2); hot C of the game logic in assembly (T41); wall and sprite pages in conventional memory (T60, T60S); no retrace wait before a palette load (T44).
 
 ## Building
 
@@ -93,8 +94,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-fe06584e6969e5f48d80f80407dc6ce237ee4e3709f5269d7e39cea1beaed0b5  WOLFV20.EXE
-0f366a458475d509d085a927872c163c6e8484f7006cc8b768d4a6f2dfdc4fdd  SPEARV20.EXE
+2c68e8d85315dd963efa0b91d282dbeca4341289ddc7465dd1acc49b12a00a26  WOLFV20.EXE
+1fd8e888f9e6223c8c829de83910d5d9919202e58176d07e96f36a7fa6e19a93  SPEARV20.EXE
 ```
 
 ## Credits and license

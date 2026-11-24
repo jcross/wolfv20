@@ -1234,19 +1234,16 @@ void UpdatePaletteShifts (void)
 	// screen on a real card: to be checked by eye on the TVGA9000i.
 	if (red)
 	{
-		VW_WaitVBL(1);
 		VL_SetPalette (redshifts[red-1]);
 		palshifted = true;
 	}
 	else if (white)
 	{
-		VW_WaitVBL(1);
 		VL_SetPalette (whiteshifts[white-1]);
 		palshifted = true;
 	}
 	else if (palshifted)
 	{
-		VW_WaitVBL(1);
 		VL_SetPalette (&gamepal);		// back to normal
 		palshifted = false;
 	}
@@ -1268,7 +1265,6 @@ void FinishPaletteShifts (void)
 	if (palshifted)
 	{
 		palshifted = 0;
-		VW_WaitVBL(1);
 		VL_SetPalette (&gamepal);
 	}
 }
@@ -1449,8 +1445,20 @@ void PlayLoop (void)
 		MoveDoors ();
 		MovePWalls ();
 
-		for (obj = player;obj;obj = obj->next)
-			DoActor (obj);
+		// T41B: DoActor's first test made here, so an actor that is
+		// neither active nor in an area connected to the player costs no far call and no
+		// frame. DoActor returns at once for such an actor, so skipping the call is exact.
+		// The list pointer lives in a register: nothing but this loop uses the global obj
+		// (WL_DRAW.C and WL_DEBUG.C have locals of that name), and it ends NULL as before.
+		// ob->next is read after DoActor, as obj->next was (RemoveObj rewrites it).
+		{
+			objtype	*ob;
+
+			for (ob = player;ob;ob = ob->next)
+				if (ob->active || areabyplayer[ob->areanumber])
+					DoActor (ob);
+			obj = NULL;
+		}
 
 		UpdatePaletteShifts ();
 

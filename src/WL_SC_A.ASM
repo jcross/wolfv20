@@ -44,13 +44,20 @@ extern	_mask3			;BYTE
 SCREENBWIDE	equ	80
 ROWOFS		equ	65*4			; t_compscale.rowofs, from codeofs
 
+; S2E: the sprite scalers load texels with lodsb (WL_SCALE.C
+; BuildS2SpriteCode), so SI moves: the code at codeofs[src] wants SI on texel src of the
+; segment, SI = top + start. In: SI = start*2 (the table offset). The 2- and 3-byte columns call
+; the scaler once per byte, so SI is saved with DI around the non-final calls.
 %macro S2TOPSI 0
-	mov	si,[ds:bp+2]
+	shr	si,1
+	add	si,[ds:bp+2]
 %endmacro
 %macro S2SAVE 0
 	push	di
+	push	si
 %endmacro
 %macro S2REST 0
+	pop	si
 	pop	di
 %endmacro
 
@@ -609,7 +616,7 @@ drawcol:
 	add	di,[ss:sabase]
 	mov	ah,[es:bx]					; save old value (the scaler keeps AH)
 	mov	byte [es:bx],OP_RETF		; patch a RETF in
-	mov	si,[ds:bp+2]				; corrected top of shape for this segment
+	S2TOPSI							; S2E: SI = top + start
 	add	bp,6						; next segment list
 	mov	es,[ss:sascreen]
 	call	far [ss:saentry]
@@ -643,7 +650,7 @@ drawcol:
 	mov	bx,[es:bx]
 	mov	ah,[es:bx]
 	mov	byte [es:bx],OP_RETF
-	mov	si,[ds:bp+2]
+	S2TOPSI							; S2E: SI = top + start
 	add	bp,6
 	mov	es,[ss:sascreen]
 	mov	al,[ss:samask1]
@@ -679,7 +686,7 @@ drawcol:
 	mov	bx,[es:bx]
 	mov	ah,[es:bx]
 	mov	byte [es:bx],OP_RETF
-	mov	si,[ds:bp+2]
+	S2TOPSI							; S2E: SI = top + start
 	add	bp,6
 	mov	es,[ss:sascreen]
 	mov	al,[ss:samask1]

@@ -63,6 +63,7 @@ unsigned BuildCompScale (int height, memptr *finalspot);
 int			stepbytwo;
 
 static unsigned BuildCompactCode (int height, byte far *code, t_compscale far *w);
+static unsigned BuildS2SpriteCode (int height, byte far *code, t_compscale far *w);
 #define WALLBLOCKS	4
 memptr		wallscalers[WALLBLOCKS];	// T02/T03: the wall scalers, code only, locked blocks of up to 64K
 static void SetupWallScalers (int maxscaleheight);
@@ -198,7 +199,7 @@ unsigned BuildCompScale (int height, memptr *finalspot)
 
 
 	code = &w->code[0];
-	totalsize = FP_OFF(code) + BuildCompactCode (height,code,w);
+	totalsize = FP_OFF(code) + BuildS2SpriteCode (height,code,w);
 	MM_GetPtr (finalspot,totalsize);
 	_fmemcpy (MEMPTR(*finalspot),MEMPTR(work),totalsize);	// work may have moved
 	return totalsize;
@@ -347,9 +348,224 @@ static unsigned BuildCompactCode (int height, byte far *code, t_compscale far *w
 	return pos;
 }
 
+/*
+========================
+=
+= BuildS2SpriteCode (S2E)
+=
+= The shared (sprite) set with string texel loads and no SI table: the code
+= at codeofs[src] wants SI on texel src of the segment (its top + src), so
+= every texel up to the last one with a load moves SI by exactly one: lodsb
+= when it has a load, inc si when it has none (no pixels at this scale, or
+= above the view). Pixels as T20 (stosb / add di,cx; rowofs[] for DI).
+= ScaleLine sets SI = top + start. The same pixels as BuildCompScale.
+=
+========================
+*/
+
+static unsigned BuildS2SpriteCode (int height, byte far *code, t_compscale far *w)
+{
+	long		fix,step;
+	unsigned	src,pos,base,lastadd;
+	int			startpix,endpix,toppix,row,lastload;
+
+	step = ((long)height<<16) / 64;
+	toppix = (viewheight-height)/2;
+
+	lastload = -1;								// the last texel with a load
+	fix = 0;
+	for (src=0;src<64;src++)
+	{
+		startpix = (int)(fix>>16)+toppix;
+		fix += step;
+		endpix = (int)(fix>>16)+toppix;
+		if (!(startpix == endpix || endpix < 0 || startpix >= viewheight))
+			lastload = src;
+	}
+
+	fix = 0;
+	pos = 0;
+	lastadd = 0;
+	base = FP_OFF(code);
+
+	if (toppix > 0)
+	{
+		EMIT(0x81); EMIT(0xc7);
+		EMITW(toppix*SCREENBWIDE);				// add di,top*SCREENBWIDE (wall entry)
+	}
+
+	for (src=0;src<=64;src++)
+	{
+		startpix = fix>>16;
+		fix += step;
+		endpix = fix>>16;
+
+		if (endpix>startpix)
+			w->width[src] = endpix-startpix;
+		else
+			w->width[src] = 0;
+		w->codeofs[src] = base+pos;
+		row = startpix+toppix;
+		if (row < 0)
+			row = 0;
+		if (row > viewheight)
+			row = viewheight;
+		w->rowofs[src] = row*SCREENBWIDE;
+
+		startpix+=toppix;
+		endpix+=toppix;
+
+		if ((int)src > lastload)
+			continue;							// nothing is drawn after it: no code
+		if (startpix == endpix || endpix < 0 || startpix >= viewheight
+		)
+		{
+			EMIT(0x46);							// inc si: no load, SI to the next texel
+			continue;
+		}
+
+		EMIT(0xac);								// lodsb
+
+		for (;startpix<endpix;startpix++)
+		{
+			if (startpix >= viewheight)
+				break;						// off the bottom of the view area
+			if (startpix < 0)
+				continue;					// not into the view area
+			EMIT(0xaa);								// stosb
+			EMIT(0x01); EMIT(0xcf);					// add di,cx
+			lastadd = pos;
+		}
+	}
+
+	if (lastadd && lastadd == pos)
+	{
+		pos -= 2;								// no add di,cx after the last pixel
+		for (src=0;src<=64;src++)
+			if (w->codeofs[src] > base+pos)
+				w->codeofs[src] = base+pos;
+	}
+
+	EMIT(OP_RETF);								// retf
+	return pos;
+}
 
 
-#define WALLCODE(h,c)	BuildCompactCode (h,c,NULL)
+/*
+========================
+=
+= BuildS2WallCode (S2A)
+=
+= The wall scalers with SS = the screen. ScalePost turns interrupts off
+= and calls the scaler far; the scaler's first two bytes (mov ss,ax)
+= put SS on the screen, its last three (mov ss,dx / retf) put DGROUP
+= back before the return. With SS on the screen, "mov [bp+di],al"
+= (88 03) is a 2-byte store, so the rows go in pairs:
+=
+=	stosb				row r      (ES:DI; DI = row r + 1)
+=	mov [bp+di],al		row r + 1  (SS:DI+79)
+=	add di,cx			DI = row r + 2
+=
+= 5 bytes per 2 pixels instead of 6 (stosb / add di,cx per pixel); the
+= add before the first pixel of a pair comes only when another pixel
+= follows. Texel loads are T03=2's (lodsb, inc si / lodsb, mov al,[si+d],
+= add si,first). The same pixels at the same addresses in the same order.
+=
+= Call with: DS:SI texels, ES:DI screen column (row 0), AX = ES = A000h,
+= CX = 2*SCREENBWIDE-1, BP = SCREENBWIDE-1, DX = DGROUP (= SS),
+= interrupts off. Changes AL, DI, SI.
+=
+========================
+*/
+
+static unsigned BuildS2WallCode (int height, byte far *code)
+{
+	long		fix,step;
+	unsigned	src,pos;
+	int			startpix,endpix,toppix,cur,d,n;
+
+	step = ((long)height<<16) / 64;
+	toppix = (viewheight-height)/2;
+	fix = 0;
+	pos = 0;
+	cur = -1;					// texel SI points at; -1 before the first
+	n = 0;						// pixels written (the row's parity)
+
+	EMIT(0x8e); EMIT(0xd0);					// mov ss,ax: SS = the screen (AX = A000h)
+	if (toppix > 0)
+	{
+		EMIT(0x81); EMIT(0xc7);
+		EMITW(toppix*SCREENBWIDE);			// add di,top*SCREENBWIDE
+	}
+
+	for (src=0;src<64;src++)
+	{
+		startpix = fix>>16;
+		fix += step;
+		endpix = fix>>16;
+
+		startpix+=toppix;
+		endpix+=toppix;
+
+		if (startpix == endpix || endpix < 0 || startpix >= viewheight)
+			continue;
+
+	//
+	// load the texel (as T03=2)
+	//
+		if (cur < 0)
+		{
+			if (src)
+			{
+				EMIT(0x83); EMIT(0xc6); EMIT(src);	// add si,src (first texel in view)
+			}
+			EMIT(0xac);								// lodsb
+			cur = src+1;
+		}
+		else
+		{
+			d = src-cur;
+			if (d <= 2)
+			{
+				for ( ; d>0 ; d--)
+					EMIT(0x46);						// inc si
+				EMIT(0xac);							// lodsb
+				cur = src+1;
+			}
+			else
+			{
+				EMIT(0x8a); EMIT(0x44); EMIT(d);	// mov al,[si+d]
+			}
+		}
+
+		for (;startpix<endpix;startpix++)
+		{
+			if (startpix >= viewheight)
+				break;						// off the bottom of the view area
+			if (startpix < 0)
+				continue;					// not into the view area
+
+			if (n & 1)
+			{
+				EMIT(0x88); EMIT(0x03);				// mov [bp+di],al
+			}
+			else
+			{
+				if (n)
+				{
+					EMIT(0x01); EMIT(0xcf);			// add di,cx
+				}
+				EMIT(0xaa);							// stosb
+			}
+			n++;
+		}
+	}
+
+	EMIT(0x8e); EMIT(0xd2);					// mov ss,dx: SS = DGROUP again
+	EMIT(OP_RETF);							// retf
+	return pos;
+}
+#define WALLCODE(h,c)	BuildS2WallCode (h,c)
 
 
 /*

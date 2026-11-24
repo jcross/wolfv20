@@ -81,3 +81,5 @@ extern	memptr	PM_GetPageAddress(int pagenum),
 				PM_GetPage(int pagenum);		// Use this one to cache page
 
 void PM_SetMainMemPurge(int level);
+extern	word	far	T60DigiMax;			// the longest digitized sound, in pages (SDL_SetupDigi)
+extern	void	T60_DigiChanged(void);	// SD_SetDigiDevice: reserve again during a level

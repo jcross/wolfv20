@@ -1033,20 +1033,155 @@ void DamageActor (objtype *ob, unsigned damage)
 =====================
 */
 
+/*
+	T41A: CheckLine without Watcom's long arithmetic. Exact:
+	- ob->x >> UNSIGNEDSHIFT, truncated to 16 bits, is bits 8-23 of x: the word at byte 1 of
+	  the long (Watcom: an 8-pass sar/rcr loop).
+	- ((long)delta<<8)/deltafrac, clamped to +-0x7fff (Watcom: an 8-pass shl/rcl loop and
+	  __I4D): for deltafrac > 0 the quotient's magnitude is |delta|*256 / deltafrac, and
+	  |delta|*256 < 2^24. When its high word is below deltafrac, one DIV gives the quotient
+	  (< 65536); otherwise the quotient is >= 65536 and clamps to 0x7fff. C division truncates
+	  toward zero, so the sign goes back on after the clamp. deltafrac <= 0 (it cannot happen:
+	  the tiles differ) runs the original expression.
+	- ((long)step*partial)>>8, truncated to int (Watcom: __I4M and an 8-pass loop): the product
+	  fits in 32 bits, so IMUL gives it, and bits 8-23 of DX:AX are the result.
+	- abs() inline (the same two's complement result, -32768 included) instead of a far call.
+*/
+#define T41HI8(l)	(*(int *)((byte *)&(l) + 1))
+#define T41ABS(v)	((v) < 0 ? -(v) : (v))
+
+int T41Step (int delta, int deltafrac);
+#pragma aux T41Step =	\
+	"cwd"				\
+	"xor ax,dx"			\
+	"sub ax,dx"			\
+	"mov cx,dx"			\
+	"mov dl,ah"			\
+	"xor dh,dh"			\
+	"mov ah,al"			\
+	"xor al,al"			\
+	"cmp dx,bx"			\
+	"jae clamp"			\
+	"div bx"			\
+	"cmp ax,0x7fff"		\
+	"jbe sgn"			\
+"clamp: mov ax,0x7fff"	\
+"sgn: xor ax,cx"		\
+	"sub ax,cx"			\
+	parm [ax] [bx] value [ax] modify exact [ax cx dx];
+
+int T41MulShr8 (int a, int b);
+#pragma aux T41MulShr8 =	\
+	"imul dx"			\
+	"mov al,ah"			\
+	"mov ah,dl"			\
+	parm [ax] [dx] value [ax] modify exact [ax dx];
+
+static int T41StepC (int delta, int deltafrac)
+{
+	long	ltemp;
+
+	ltemp = ((long)delta<<8)/deltafrac;
+	if (ltemp > 0x7fffl)
+		return 0x7fff;
+	else if (ltemp < -0x7fffl)
+		return -0x7fff;
+	return ltemp;
+}
+
+#define T41STEP(d,f)	((f) > 0 ? T41Step(d,f) : T41StepC(d,f))
+
+/*
+	T41D (with T41A): CheckLine's two tile walks in assembly. Watcom
+	keeps the walk's variables in stack slots (about 36 code bytes and 11 data bytes a tile);
+	here they live in registers. The same tiles are read in the same order, with the same
+	tests: 0 goes on, 1-127 (a wall) blocks, 128-255 (a door) blocks when the intercept,
+	frac - step/2 (C division: truncated toward zero), is above doorposition[tile & 0x7f].
+	The walk ends when the major coordinate reaches its end, as the do-while does.
+	T41LineX: x is the major coordinate, kept as x*64 in SI (CX = xstep*64); the minor one is
+	y = frac>>8 (arithmetic), the sign-extended high byte of DX. Comparing x*64 instead of x
+	(mod 2^16) ends the walk at the same tile while the walk is at most 1024 tiles long, so
+	CheckLine uses it only then (a map is 64 tiles: always). T41LineY: y in SI (CX = ystep),
+	x = frac>>8, times 64. Both return 1 when the walk ends unblocked, 0 when blocked.
+*/
+int T41LineX (int frac, int step, int start, int end, int inc);
+#pragma aux T41LineX =			\
+	"push bp"					\
+	"mov bp,ax"					\
+"lxl: mov al,dh"				\
+	"cbw"						\
+	"mov bx,ax"					\
+	"add dx,bp"					\
+	"mov al,tilemap[bx+si]"		\
+	"add si,cx"					\
+	"test al,al"				\
+	"jnz lxd"					\
+"lxn: cmp si,di"				\
+	"jne lxl"					\
+	"mov ax,1"					\
+	"jmp short lxo"				\
+"lxd: jns lxb"					\
+	"and ax,0x7f"				\
+	"mov bx,ax"					\
+	"shl bx,1"					\
+	"mov ax,bp"					\
+	"or ax,ax"					\
+	"jns lxh"					\
+	"inc ax"					\
+"lxh: sar ax,1"					\
+	"sub ax,dx"					\
+	"neg ax"					\
+	"cmp ax,doorposition[bx]"	\
+	"jbe lxn"					\
+"lxb: xor ax,ax"				\
+"lxo: pop bp"					\
+	parm [dx] [ax] [si] [di] [cx] value [ax] modify exact [ax bx dx si];
+
+int T41LineY (int frac, int step, int start, int end, int inc);
+#pragma aux T41LineY =			\
+	"push bp"					\
+	"mov bp,ax"					\
+"lyl: mov al,dh"				\
+	"cbw"						\
+	"shl ax,6"					\
+	"mov bx,ax"					\
+	"add dx,bp"					\
+	"mov al,tilemap[bx+si]"		\
+	"add si,cx"					\
+	"test al,al"				\
+	"jnz lyd"					\
+"lyn: cmp si,di"				\
+	"jne lyl"					\
+	"mov ax,1"					\
+	"jmp short lyo"				\
+"lyd: jns lyb"					\
+	"and ax,0x7f"				\
+	"mov bx,ax"					\
+	"shl bx,1"					\
+	"mov ax,bp"					\
+	"or ax,ax"					\
+	"jns lyh"					\
+	"inc ax"					\
+"lyh: sar ax,1"					\
+	"sub ax,dx"					\
+	"neg ax"					\
+	"cmp ax,doorposition[bx]"	\
+	"jbe lyn"					\
+"lyb: xor ax,ax"				\
+"lyo: pop bp"					\
+	parm [dx] [ax] [si] [di] [cx] value [ax] modify exact [ax bx dx si];
 
 boolean CheckLine (objtype *ob)
 {
 	int	x1,y1,xt1,yt1,x2,y2,xt2,yt2;
 	int	x,y;
 	int	xdist,ydist,xstep,ystep;
-	int	temp;
 	int	partial,delta;
-	long	ltemp;
 	int	xfrac,yfrac,deltafrac;
 	unsigned	value,intercept;
 
-	x1 = ob->x >> UNSIGNEDSHIFT;		// 1/256 tile precision
-	y1 = ob->y >> UNSIGNEDSHIFT;
+	x1 = T41HI8(ob->x);			// ob->x >> UNSIGNEDSHIFT
+	y1 = T41HI8(ob->y);
 	xt1 = x1 >> 8;
 	yt1 = y1 >> 8;
 
@@ -1056,7 +1191,7 @@ boolean CheckLine (objtype *ob)
 	yt2 = player->tiley;
 
 
-	xdist = abs(xt2-xt1);
+	xdist = T41ABS(xt2-xt1);
 
 	if (xdist > 0)
 	{
@@ -1071,17 +1206,18 @@ boolean CheckLine (objtype *ob)
 			xstep = -1;
 		}
 
-		deltafrac = abs(x2-x1);
+		deltafrac = T41ABS(x2-x1);
 		delta = y2-y1;
-		ltemp = ((long)delta<<8)/deltafrac;
-		if (ltemp > 0x7fffl)
-			ystep = 0x7fff;
-		else if (ltemp < -0x7fffl)
-			ystep = -0x7fff;
-		else
-			ystep = ltemp;
-		yfrac = y1 + (((long)ystep*partial) >>8);
+		ystep = T41STEP(delta,deltafrac);
+		yfrac = y1 + T41MulShr8(ystep,partial);
 
+		if (xdist <= 1024)
+		{
+			if (!T41LineX (yfrac,ystep,(xt1+xstep)<<6,(xt2+xstep)<<6,xstep<<6))
+				return false;
+		}
+		else
+		{
 		x = xt1+xstep;
 		xt2 += xstep;
 		do
@@ -1108,9 +1244,10 @@ boolean CheckLine (objtype *ob)
 				return false;
 
 		} while (x != xt2);
+		}
 	}
 
-	ydist = abs(yt2-yt1);
+	ydist = T41ABS(yt2-yt1);
 
 	if (ydist > 0)
 	{
@@ -1125,42 +1262,13 @@ boolean CheckLine (objtype *ob)
 			ystep = -1;
 		}
 
-		deltafrac = abs(y2-y1);
+		deltafrac = T41ABS(y2-y1);
 		delta = x2-x1;
-		ltemp = ((long)delta<<8)/deltafrac;
-		if (ltemp > 0x7fffl)
-			xstep = 0x7fff;
-		else if (ltemp < -0x7fffl)
-			xstep = -0x7fff;
-		else
-			xstep = ltemp;
-		xfrac = x1 + (((long)xstep*partial) >>8);
+		xstep = T41STEP(delta,deltafrac);
+		xfrac = x1 + T41MulShr8(xstep,partial);
 
-		y = yt1 + ystep;
-		yt2 += ystep;
-		do
-		{
-			x = xfrac>>8;
-			xfrac += xstep;
-
-			value = (unsigned)tilemap[x][y];
-			y += ystep;
-
-			if (!value)
-				continue;
-
-			if (value<128 || value>256)
-				return false;
-
-			//
-			// see if the door is open enough
-			//
-			value &= ~0x80;
-			intercept = xfrac-xstep/2;
-
-			if (intercept>doorposition[value])
-				return false;
-		} while (y != yt2);
+		if (!T41LineY (xfrac,xstep,yt1+ystep,yt2+ystep,ystep))
+			return false;
 	}
 
 	return true;

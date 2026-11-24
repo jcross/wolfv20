@@ -387,6 +387,185 @@ PM_SetMainMemPurge(int level)
 			MM_SetPurge(&MainMemPages[i],level);
 }
 
+/////////////////////////////////////////////////////////////////////////////
+//
+//	T60: the current level's wall pages in conventional memory
+//
+//	With an EMS that holds every wall and sprite page, the Page Mgr keeps its
+//	conventional blocks (MainMemPages) for digitized sounds only (mainonly), and
+//	in timedemo, which never preloads, they stay empty. Each texel read from the
+//	EMS window costs 4 more clocks, and each EMS page a frame needs that is not in
+//	one of the 4 physical pages costs an INT 67h map (about 1,500 clocks).
+//	T60 reserves up to T60Reserve of the conventional blocks at each level start
+//	(PM_CheckMainMem, which runs after SetupGameLevel and before PreloadGraphics)
+//	and copies a wall page into one the first time the level asks for it. The page
+//	keeps its EMS copy: the Page Mgr's own tables are unchanged, so a reserved
+//	block that the Memory Mgr purges only sends the page back to EMS.
+//	The reservation takes free blocks first, then the blocks of unlocked sound
+//	pages (they reload from disk when played, as the preload already does for the
+//	sound pages that do not fit), and always leaves T60KeepMain blocks to the
+//	sounds (with none, a digitized sound would find no block to load into).
+//	Only with at least T60MinEMS pages of EMS (1 MB): with less, a level's walls
+//	and sprites do not fit in EMS and the conventional blocks are where they live.
+//	(2 MB gives 512 pages, WL6 has 542 non-sound pages: a level's working set fits,
+//	the whole file does not.)
+//
+//	T60S (with T60): when digitized sound is off (DigiMode sds_Off: sound off, or
+//	AdLib only), no sound page is ever played, so every other block goes to the
+//	level's sprite pages, copied on first use like the walls.
+//
+/////////////////////////////////////////////////////////////////////////////
+
+#define	T60Reserve	32			// 128 KB: 36 of 60 WL6 levels show <= 32 wall pages
+#define	T60KeepMain	4			// blocks never reserved: room for the digitized sound pages
+// With digitized sound on, a playing sound keeps every page it has loaded locked until it stops
+// (WL6: up to 7 pages), so the sounds need that many blocks plus one to evict; with only
+// T60KeepMain, a long sound left PML_GiveLRUPage nothing (the NuXT, 2026-11-24).
+word	far	T60DigiMax;			// the longest digitized sound, in pages (SDL_SetupDigi)
+#define	T60MinEMS	256			// Page Mgr pages (4 KB) of EMS
+#define	T60MaxPages	1024		// walls and sprites (WL6: PMSoundStart 542)
+
+void PML_PutPageInXMS(int pagenum);
+
+static	byte	far	t60blk[T60MaxPages];	// page -> 1 + MainMemPages index of its copy; 0: none
+static	byte	far	t60own[PMMaxMainMem];	// block -> 0: not T60's, 1: reserved for a wall,
+										//	2: holds a page, 3: reserved for a sprite
+static	int			t60free;				// wall blocks still empty
+static	int			t60sfree;				// sprite blocks still empty
+#define	T60TAKEN	(t60free + t60sfree)
+static	word		t60limit;				// pages below this are pages T60 may hold
+
+//
+//	T60_Take() - Reserve block i: for a wall while the walls want more, else a sprite
+//
+static void
+T60_Take(int i,int walls)
+{
+	if (t60free < walls)
+	{
+		t60own[i] = 1;
+		t60free++;
+	}
+	else
+	{
+		t60own[i] = 3;
+		t60sfree++;
+	}
+}
+
+//
+//	T60_Reset() - Release the previous level's blocks and reserve new ones
+//
+void
+T60_Reset(void)
+{
+	int				i,walls,total,keep;
+	PMBlockAttr		*used;
+	PageListStruct	far *page;
+
+	for (i = 0,used = MainMemUsed;i < PMMaxMainMem;i++,used++)
+	{
+		if (t60own[i])
+		{
+			t60own[i] = 0;
+			if (*used & pmba_Used)			// (PM_CheckMainMem clears a purged block's flags)
+			{
+				*used &= ~pmba_Used;
+				MainPagesUsed--;
+			}
+		}
+	}
+	_fmemset(t60blk,0,sizeof(t60blk));
+	t60free = 0;
+	t60sfree = 0;
+	t60limit = 0;
+
+	if (!EMSPresent || EMSPagesAvail < T60MinEMS)
+		return;
+	keep = T60KeepMain;
+	if (DigiMode != sds_Off && T60DigiMax + 1 > keep)
+		keep = T60DigiMax + 1;
+	walls = total = MainPagesAvail - keep;
+	if (walls > T60Reserve)
+		walls = T60Reserve;
+	if (DigiMode != sds_Off)
+		total = walls;
+	t60limit = (total > walls)? PMSoundStart : PMSpriteStart;
+	if (total <= 0)
+	{
+		t60limit = 0;
+		return;
+	}
+	if (t60limit > T60MaxPages)
+		t60limit = T60MaxPages;
+
+	// free blocks first
+	for (i = 0,used = MainMemUsed;i < PMMaxMainMem && T60TAKEN < total;i++,used++)
+	{
+		if ((*used & pmba_Allocated) && !(*used & pmba_Used) && MainMemPages[i])
+		{
+			*used |= pmba_Used;
+			MainPagesUsed++;
+			T60_Take(i,walls);
+		}
+	}
+	// then the blocks of unlocked sound pages
+	for (i = PMSoundStart,page = &PMPages[PMSoundStart];
+		i < ChunksInFile && T60TAKEN < total;i++,page++)
+	{
+		if (page->mainPage != -1 && page->locked == pml_Unlocked
+		&&	MainMemPages[page->mainPage])
+		{
+			PML_PutPageInXMS(i);			// as PML_TransferPageSpace does before a purge
+			T60_Take(page->mainPage,walls);	// the block stays marked used
+			page->mainPage = -1;
+		}
+	}
+}
+
+//
+//	T60_DigiChanged() - The digitized sound device changed (the sound menu): during a level,
+//		reserve again, so the sounds get their blocks (or T60S the sprites get them back)
+//
+void
+T60_DigiChanged(void)
+{
+	if (t60limit)
+		T60_Reset();
+}
+
+//
+//	T60_Promote() - Copy a page into a block reserved for its kind; returns its address
+//
+memptr
+T60_Promote(int pagenum,memptr src)
+{
+	int		i;
+	byte	want;
+	memptr	dst;
+
+	want = ((word)pagenum < PMSpriteStart)? 1 : 3;
+	for (i = 0;i < PMMaxMainMem;i++)
+	{
+		if (t60own[i] == want && (dst = MainMemPages[i]) != 0)
+		{
+			_fmemcpy(MEMPTR(dst),MEMPTR(src),PMPages[pagenum].length);
+			t60own[i] = 2;
+			t60blk[pagenum] = i + 1;
+			if (want == 1)
+				t60free--;
+			else
+				t60sfree--;
+			return(dst);
+		}
+	}
+	if (want == 1)
+		t60free = 0;
+	else
+		t60sfree = 0;
+	return(src);
+}
+
 
 //
 //	PM_CheckMainMem() - If something besides the Page Mgr makes requests of
@@ -462,6 +641,7 @@ PM_CheckMainMem(void)
 	}
 	if (mmerror)
 		mmerror = false;
+	T60_Reset();
 }
 
 //
@@ -928,27 +1108,142 @@ PML_LoadPage(int pagenum,boolean mainonly)
 //		Then, check XMS
 //		If not in XMS, load into Main Memory or EMS
 //
+/*
+	T41C: a lean PM_GetPage. The original path is three calls deep
+	(PM_GetPage -> PM_GetPageAddress -> PML_GetEMSAddress), and PML_GetEMSAddress searches the
+	4 physical frames in a loop over 6-byte entries, then stores a long and multiplies: about
+	1,800 clocks a call. T41Lookup (assembly) gives the same result with
+	the same stores for a page
+	- in main memory: MainMemPages[mainPage];
+	- in EMS, with its 16 KB EMS page in physical frame i (the first of the 4 that matches, as
+	  PML_GetEMSAddress searches; 4 compares against fixed addresses):
+	  EMSList[i].lastHit = PMFrameCount, and the address
+	  EMSPageFrame + i * EMSPageSizeSeg + (emsPage & 3) * PMPageSizeSeg;
+	and, when that is nonzero, PMPages[page].lastHit = PMFrameCount. It returns the segment in
+	AX; when AX is 0 (nothing stored but EMSList's lastHit on a hit), DX tells why: 1 for an EMS
+	page whose EMS page is in no frame, else 0. T41_GetPageSlow then runs what PM_GetPage runs
+	after a failed PM_GetPageAddress, with the address taken as the original takes it: for the
+	EMS miss, T41_EMSMiss is PML_GetEMSAddress after its search has found no frame (the LRU
+	frame, the map, the stores); otherwise PM_GetPageAddress. A page in main memory (sound
+	pages; no wall or sprite page in this configuration) also takes that C path: the lookup
+	stays within short jumps and four registers (AX BX DX ES), so PM_GetPage saves only two.
+*/
+unsigned long T41Lookup (int pagenum);
+#pragma aux T41Lookup =				\
+	"mov bx,ax"						\
+	"shl bx,3"						\
+	"add bx,ax"						\
+	"shl bx,1"						\
+	"les ax,PMPages"				\
+	"add bx,ax"						\
+	"cmp word ptr es:[bx+12],-1"	\
+	"jne none"						\
+	"mov ax,es:[bx+10]"				\
+	"cmp ax,-1"						\
+	"je none"						\
+	"mov dx,ax"						\
+	"and dl,0xfc"					\
+	"cmp dx,word ptr EMSList"		\
+	"je f0"							\
+	"cmp dx,word ptr EMSList+6"		\
+	"je f1"							\
+	"cmp dx,word ptr EMSList+12"	\
+	"je f2"							\
+	"cmp dx,word ptr EMSList+18"	\
+	"je f3"							\
+	"mov dx,1"						\
+	"jmp short miss"				\
+"none: xor dx,dx"					\
+"miss: xor ax,ax"					\
+	"jmp short done"				\
+"f0: push bx"						\
+	"xor bx,bx"						\
+	"xor dx,dx"						\
+	"jmp short hit"					\
+"f1: push bx"						\
+	"mov bx,6"						\
+	"mov dx,0x400"					\
+	"jmp short hit"					\
+"f2: push bx"						\
+	"mov bx,12"						\
+	"mov dx,0x800"					\
+	"jmp short hit"					\
+"f3: push bx"						\
+	"mov bx,18"						\
+	"mov dx,0xc00"					\
+"hit: mov ah,al"					\
+	"and ax,0x300"					\
+	"add ax,dx"						\
+	"add ax,EMSPageFrame"			\
+	"mov dx,word ptr PMFrameCount"	\
+	"mov word ptr EMSList+2[bx],dx"	\
+	"mov dx,word ptr PMFrameCount+2"	\
+	"mov word ptr EMSList+4[bx],dx"	\
+	"pop bx"						\
+	"test ax,ax"					\
+	"jz none"						\
+	"mov dx,word ptr PMFrameCount"	\
+	"mov es:[bx+14],dx"				\
+	"mov dx,word ptr PMFrameCount+2"	\
+	"mov es:[bx+16],dx"				\
+"done:"								\
+	parm [ax] value [dx ax] modify exact [ax bx dx es];
 
-memptr
-PM_GetPage(int pagenum)
+
+//	PML_GetEMSAddress for a page whose EMS page is in none of the frames (its search found
+//	nothing): the same LRU choice, map and stores
+static memptr
+T41_EMSMiss(int page)
+{
+	int		emspage;
+	word	emsoff,emsbase,offset;
+	longword last = MAXLONG;
+
+	emsoff = page & (PMEMSSubPage - 1);
+	emsbase = page - emsoff;
+
+	emspage = -1;
+	if (EMSList[0].lastHit < last)
+	{
+		emspage = 0;
+		last = EMSList[0].lastHit;
+	}
+	if (EMSList[1].lastHit < last)
+	{
+		emspage = 1;
+		last = EMSList[1].lastHit;
+	}
+	if (EMSList[2].lastHit < last)
+	{
+		emspage = 2;
+		last = EMSList[2].lastHit;
+	}
+	if (EMSList[3].lastHit < last)
+		emspage = 3;
+
+	EMSList[emspage].baseEMSPage = emsbase;
+	PML_MapEMS(page / PMEMSSubPage,emspage);
+
+	if (emspage == -1)
+		Quit("PML_GetEMSAddress: EMS find failed");
+
+	EMSList[emspage].lastHit = PMFrameCount;
+	offset = emspage * EMSPageSizeSeg;
+	offset += emsoff * PMPageSizeSeg;
+	return((memptr)(EMSPageFrame + offset));
+}
+
+//	the rest of PM_GetPage when T41Lookup gave 0 (miss: 1 for an EMS page in no frame)
+static memptr
+T41_GetPageSlow(int pagenum,int miss)
 {
 	memptr	result;
 
-	if (pagenum >= ChunksInFile)
-		Quit("PM_GetPage: Invalid page request");
-
-
-#if 0	// for debugging
-asm	mov	dx,STATUS_REGISTER_1
-asm	in	al,dx
-asm	mov	dx,ATR_INDEX
-asm	mov	al,ATR_OVERSCAN
-asm	out	dx,al
-asm	mov	al,10	// bright green
-asm	out	dx,al
-#endif
-
-	if (!(result = PM_GetPageAddress(pagenum)))
+	if (miss)
+		result = T41_EMSMiss(PMPages[pagenum].emsPage);
+	else
+		result = PM_GetPageAddress(pagenum);
+	if (!result)
 	{
 		boolean mainonly = (pagenum >= PMSoundStart);
 if (!PMPages[pagenum].offset)	// JDC: sparse page
@@ -963,6 +1258,42 @@ if (!PMPages[pagenum].offset)	// JDC: sparse page
 		}
 	}
 	PMPages[pagenum].lastHit = PMFrameCount;
+	return(result);
+}
+
+memptr
+PM_GetPage(int pagenum)
+{
+	memptr	result;
+
+	if (pagenum >= ChunksInFile)
+		Quit("PM_GetPage: Invalid page request");
+
+	if ((unsigned)pagenum < t60limit && t60blk[pagenum]
+	&&	(result = MainMemPages[t60blk[pagenum] - 1]) != 0)
+	{
+		return(result);
+	}
+
+#if 0	// for debugging
+asm	mov	dx,STATUS_REGISTER_1
+asm	in	al,dx
+asm	mov	dx,ATR_INDEX
+asm	mov	al,ATR_OVERSCAN
+asm	out	dx,al
+asm	mov	al,10	// bright green
+asm	out	dx,al
+#endif
+
+	{
+		unsigned long	r;
+
+		r = T41Lookup(pagenum);
+		if (!(result = (memptr)r))
+			result = T41_GetPageSlow(pagenum,(int)(r >> 16));
+	}
+	if ((unsigned)pagenum < t60limit && ((word)pagenum < PMSpriteStart? t60free : t60sfree))
+		result = T60_Promote(pagenum,result);
 
 #if 0	// for debugging
 asm	mov	dx,STATUS_REGISTER_1

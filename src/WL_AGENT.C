@@ -1312,8 +1312,9 @@ void	T_Attack (objtype *ob)
 	if (gamestate.victoryflag)		// watching the BJ actor
 		return;
 
-	plux = player->x >> UNSIGNEDSHIFT;			// scale to fit in unsigned
-	pluy = player->y >> UNSIGNEDSHIFT;
+	// T41A: bits 8-23 of the long, the word at its byte 1 (Watcom: an 8-pass sar/rcr loop)
+	plux = *(unsigned *)((byte *)&player->x + 1);	// player->x >> UNSIGNEDSHIFT
+	pluy = *(unsigned *)((byte *)&player->y + 1);
 	player->tilex = player->x >> TILESHIFT;		// scale to tile values
 	player->tiley = player->y >> TILESHIFT;
 
@@ -1412,8 +1413,9 @@ void	T_Player (objtype *ob)
 		return;
 
 
-	plux = player->x >> UNSIGNEDSHIFT;			// scale to fit in unsigned
-	pluy = player->y >> UNSIGNEDSHIFT;
+	// T41A: bits 8-23 of the long, the word at its byte 1 (Watcom: an 8-pass sar/rcr loop)
+	plux = *(unsigned *)((byte *)&player->x + 1);	// player->x >> UNSIGNEDSHIFT
+	pluy = *(unsigned *)((byte *)&player->y + 1);
 	player->tilex = player->x >> TILESHIFT;		// scale to tile values
 	player->tiley = player->y >> TILESHIFT;
 }

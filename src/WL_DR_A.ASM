@@ -240,7 +240,7 @@ align	2
 
 
 
-%include "C1_DR.INC"	; C1: T05's interpolation on T06's DDA (one AsmRefresh for both)
+%include "R2_DR.INC"	; R2: the raycaster, round 2
 
 ;===========================================================================
 ;
@@ -276,75 +276,129 @@ SCREENBWIDE	equ	80
 
 segment WL_DRAW_TEXT					; (declared above, with AsmRefresh)
 
+;---------------------------------------------------------------------------------------------
+; S2A: ScalePost for the wall scalers that put SS on the screen
+; (WL_SCALE.C BuildS2WallCode). With SS = A000h, "mov [bp+di],al" is a 2-byte store, so the
+; scaler writes its rows in pairs, "stosb / mov [bp+di],al / add di,cx": 5 bytes per 2 pixels
+; instead of 6. No stack may be used while SS is the screen, so the scaler is called with
+; interrupts off: the far call pushes its return address on the real stack, the scaler's
+; "mov ss,ax" moves SS, its "mov ss,dx / retf" moves it back and returns.
+; Interrupts are off for one scaler call at most (the tallest: 152 pixels, about 2,900 cycles);
+; every caller (the Hit* functions, WallRefresh, C1's fill) runs with them on, and ScalePost
+; turns them back on with STI after each call.
+; Scaler registers: AX = ES = A000h (its first instruction is mov ss,ax), DS:SI the texture,
+; CX = 159 (the pair step), BP = 79 (the odd row), DX = DGROUP; it changes AL, DI and SI and keeps
+; AH, BX, CX, DX, BP.
+; The draws are C1's (the same scaler for the height, the same map masks and screen offsets, in
+; the same order). The scaler index is in BX, so BP is free for the scaler (still saved, as T08).
+; A one-byte post saves nothing; wider posts keep mapmasks2/3 on the stack and save DI and SI
+; around every call but the last (the first byte's call moved them), as C1's ScalePost.
+;---------------------------------------------------------------------------------------------
+
+S2_STEP		equ	2*SCREENBWIDE-1		; add di,cx: DI from row r + 1 (after stosb) to row r + 2
+S2_ODD		equ	SCREENBWIDE-1		; mov [bp+di],al: row r + 1
+
 global	_ScalePost
 _ScalePost:
 	push	bp
 	push	si
 
-	mov	bx,[_postx]
-	mov	di,bx
-	shl	bx,1
-	mov	bp,[_wallheight+bx]		; fractional height (low 3 bits frac)
-	shr	bp,1
-	and	bp,byte 0fffch			; bp = heightscaler*4: (h & ~7) >> 1
-	cmp	bp,[_maxscaleshl2]
-	jg	.clamp
-.heightok:
-;
-; C1: T08's ScalePost for the compact wall scalers (SC_STOS: "stosb / add di,cx", CX = 79, DI
-; moves; SC_LODS: SI moves too), the paths of the far SC_STOS ScalePost above: the second byte's
-; mask waits in AH (the scaler keeps AH, BX, CX, DX, BP), DI (and SI) are saved around every
-; call but the last. A one-byte post saves nothing.
-;
-	mov	bx,di
-	shr	di,2					; X in bytes
-	add	di,[_bufferofs]
+	mov	si,[_postx]
+	mov	bx,si
 	and	bx,byte 3
 	shl	bx,3					; bx = pixel*8+pixwidth
 	add	bx,[_postwidth]
-
-	mov	ax,SCREENSEG
-	mov	es,ax
 	mov	al,[_mapmasks1-1+bx]	; -1 because no widths of 0
 	mov	dx,SC_INDEX+1
 	out	dx,al					; set bit mask register
 	mov	ah,[_mapmasks2-1+bx]	; second byte (the scaler keeps AH)
-	mov	cx,SCREENBWIDE-1		; stosb adds the 1
-	lds	si,[_postsource]
 	or	ah,ah
-	jnz	.swide
-	call	far [bp+_fullscalefarcall]	; one byte: nothing to restore
-.snomore:
-	mov	ax,ss
-	mov	ds,ax
+	jnz	.wide
+
+	mov	di,si
+	shr	di,2					; X in bytes
+	add	di,[_bufferofs]
+	shl	si,1
+	mov	bx,[_wallheight+si]		; fractional height (low 3 bits frac)
+	shr	bx,1
+	and	bx,byte 0fffch			; bx = heightscaler*4: (h & ~7) >> 1
+	cmp	bx,[_maxscaleshl2]
+	jg	.clamp
+.heightok:
+	mov	ax,SCREENSEG			; (AX: the scaler's mov ss,ax)
+	mov	es,ax
+	mov	cx,S2_STEP
+	mov	bp,S2_ODD
+	mov	dx,ss					; DGROUP, for the scaler's mov ss,dx
+	lds	si,[_postsource]
+	cli
+	call	far [ss:bx+_fullscalefarcall]	; one byte: nothing to restore
+	sti
+	mov	ds,dx
 	pop	si
 	pop	bp
 	ret
 
 .clamp:
-	mov	bp,[_maxscaleshl2]
+	mov	bx,[_maxscaleshl2]
 	jmp	short .heightok
 
-.swide:
+.wide:
+	mov	al,[_mapmasks3-1+bx]	; third byte's mask (0: none)
+	push	ax					; AH = mask2, AL = mask3
+	mov	di,si
+	shr	di,2					; X in bytes
+	add	di,[_bufferofs]
+	shl	si,1
+	mov	bx,[_wallheight+si]
+	shr	bx,1
+	and	bx,byte 0fffch
+	cmp	bx,[_maxscaleshl2]
+	jle	.wheightok
+	mov	bx,[_maxscaleshl2]
+.wheightok:
+	mov	ax,SCREENSEG			; (AX = A000h at every call: the scaler's mov ss,ax)
+	mov	es,ax
+	mov	cx,S2_STEP
+	mov	bp,S2_ODD
+	mov	dx,ss
+	lds	si,[_postsource]
 	push	di
 	push	si
-	call	far [bp+_fullscalefarcall]	; first byte
+	cli
+	call	far [ss:bx+_fullscalefarcall]	; first byte
+	sti
 	pop	si
 	pop	di
 	inc	di
-	mov	al,ah
-	out	dx,al
-	mov	ah,[ss:_mapmasks3-1+bx]
+	pop	ax
+	xchg	al,ah					; AL = mask2, AH = mask3
+	mov	dx,SC_INDEX+1
+	out	dx,al					; set bit mask register
+	mov	dx,ss
 	or	ah,ah
-	jz	.slast
+	jz	.wlast
+	mov	al,ah
+	push	ax					; AL = mask3
 	push	di
 	push	si
-	call	far [bp+_fullscalefarcall]	; second byte of three
+	mov	ax,es
+	cli
+	call	far [ss:bx+_fullscalefarcall]	; second byte of three
+	sti
 	pop	si
 	pop	di
 	inc	di
-	mov	al,ah
-	out	dx,al
-.slast:
-	call	far [bp+_fullscalefarcall]	; last byte
-	jmp	short .snomore
+	pop	ax
+	mov	dx,SC_INDEX+1
+	out	dx,al					; set bit mask register
+	mov	dx,ss
+.wlast:
+	mov	ax,es
+	cli
+	call	far [ss:bx+_fullscalefarcall]	; last byte
+	sti
+	mov	ds,dx
+	pop	si
+	pop	bp
+	ret

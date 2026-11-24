@@ -1271,6 +1271,7 @@ SD_SetDigiDevice(SDSMode mode)
 			SDL_StartSS();
 
 		SDL_SetTimerSpeed();
+		T60_DigiChanged();
 	}
 }
 
@@ -1293,6 +1294,8 @@ SDL_SetupDigi(void)
 		if (pg >= ChunksInFile - 1)
 			break;
 		pg += (p[1] + (PMPageSize - 1)) / PMPageSize;
+		if ((p[1] + (PMPageSize - 1)) / PMPageSize > T60DigiMax)
+			T60DigiMax = (p[1] + (PMPageSize - 1)) / PMPageSize;
 	}
 	PM_UnlockMainMem();
 	MM_GetPtr(&DigiList,i * sizeof(word) * 2);
