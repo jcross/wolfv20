@@ -91,6 +91,12 @@ extern	void __interrupt __far	SDL_t0SlowAsmService(void);
 #pragma aux SDL_t0ExtremeAsmService "_*";
 #pragma aux SDL_t0FastAsmService "_*";
 #pragma aux SDL_t0SlowAsmService "_*";
+// LGC: the 700 Hz ISR without the Sound Source test (ID_SD_A.ASM), for
+// the modes in which ssSample is always nil; lgISR is the ISR SDL_SetTimerSpeed installed
+// (far data: DGROUP is full)
+extern	void __interrupt __far	LGt0FastNoSS(void);
+#pragma aux LGt0FastNoSS "_*";
+static	isr_t	__far	lgISR;
 
 // Variables marked volatile below are written by the timer ISRs (ID_SD_A.ASM,
 // SDL_DigitizedDone, SDL_SBService) and read by the game, or the reverse.
@@ -264,6 +270,10 @@ SDL_SetTimerSpeed(void)
 	{
 		rate = TickBase * 10;
 		isr = SDL_t0FastAsmService;
+		// LGC: ssSample is set only in sds_SoundSource (SDL_SSPlaySample) and cleared by
+		// SD_StopDigitized before SD_SetDigiDevice changes DigiMode, which then calls here
+		if (DigiMode != sds_SoundSource)
+			isr = LGt0FastNoSS;
 	}
 	else
 	{
@@ -276,6 +286,14 @@ SDL_SetTimerSpeed(void)
 		setvect(8,isr);
 		SDL_SetIntsPerSec(rate);
 		TimerRate = rate;
+		lgISR = isr;
+	}
+	// LGC: the two 700 Hz ISRs share their state, so a change between them at the same rate
+	// swaps the vector only (the PIT goes on counting as before)
+	else if (isr != lgISR)
+	{
+		setvect(8,isr);
+		lgISR = isr;
 	}
 }
 

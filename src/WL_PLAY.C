@@ -1403,6 +1403,43 @@ think:
 long funnyticount;
 
 
+/*
+	LGA: LGNextActor(ob) is the first actor from ob on (along ->next)
+	that DoActor would not return from at once: active != ac_no, or areabyplayer[areanumber]
+	!= 0 (the whole int, as the C test reads it); NULL at the end of the list. DoActor is
+	never called for the actors it walks over, as with T41B's test, and PlayLoop calls
+	DoActor on exactly the actors T41B's loop calls it on, in the same order.
+
+	Watcom compiled T41B's test as 30 code bytes and two taken jumps an actor that is skipped
+	(about 147 clocks, some 170 actors a frame on demo 0). Here: 26 code bytes and one taken
+	jump. DH stays 0 through the walk, so DX is areanumber; SI = 2 x areanumber indexes the
+	word array. Offsets in objtype (WL_DEF.H, -zp2): active 0, areanumber 1Ch, next 38h,
+	checked by LGOffsets below.
+*/
+#include <stddef.h>
+typedef char LGOffsets[(offsetof(objtype,active) == 0 && offsetof(objtype,areanumber) == 0x1c
+	&& offsetof(objtype,next) == 0x38 && sizeof(areabyplayer[0]) == 2) ? 1 : -1];
+
+objtype *LGNextActor (objtype *ob);
+#pragma aux LGNextActor =					\
+	"test bx,bx"							\
+	"jz lgdone"								\
+	"xor dx,dx"								\
+"lgwalk:"										\
+	"cmp word ptr [bx],0"					\
+	"jne lgdone"								\
+	"mov dl,byte ptr [bx+1ch]"				\
+	"mov si,dx"								\
+	"add si,si"								\
+	"cmp word ptr areabyplayer[si],0"		\
+	"jne lgdone"								\
+	"mov bx,word ptr [bx+38h]"				\
+	"test bx,bx"							\
+	"jnz lgwalk"								\
+"lgdone:"										\
+	parm [bx] value [bx] modify exact [bx dx si];
+
+
 
 void PlayLoop (void)
 {
@@ -1445,18 +1482,15 @@ void PlayLoop (void)
 		MoveDoors ();
 		MovePWalls ();
 
-		// T41B: DoActor's first test made here, so an actor that is
-		// neither active nor in an area connected to the player costs no far call and no
-		// frame. DoActor returns at once for such an actor, so skipping the call is exact.
-		// The list pointer lives in a register: nothing but this loop uses the global obj
-		// (WL_DRAW.C and WL_DEBUG.C have locals of that name), and it ends NULL as before.
-		// ob->next is read after DoActor, as obj->next was (RemoveObj rewrites it).
+		// LGA: T41B's loop, with the walk over the actors that need no
+		// DoActor in registers (LGNextActor, below): the same test (active, else the word
+		// areabyplayer[areanumber]), the same actors in the same order, and ob->next read
+		// after DoActor, as T41B reads it.
 		{
 			objtype	*ob;
 
-			for (ob = player;ob;ob = ob->next)
-				if (ob->active || areabyplayer[ob->areanumber])
-					DoActor (ob);
+			for (ob = LGNextActor (player);ob;ob = LGNextActor (ob->next))
+				DoActor (ob);
 			obj = NULL;
 		}
 

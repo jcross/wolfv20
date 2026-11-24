@@ -1261,8 +1261,48 @@ if (!PMPages[pagenum].offset)	// JDC: sparse page
 	return(result);
 }
 
+//
+//	LGB: PM_GetPage's T60 hit in a lean front end. A page that T60
+//	holds in conventional memory costs one test and two loads and no stack frame; anything
+//	else goes to the full lookup (LGGetPageSlow: the PM_GetPage below, unchanged), which
+//	makes the same T60 test again and goes on as before. Exact: the same test as T60's
+//	((unsigned)pagenum < t60limit && t60blk[pagenum] && MainMemPages[t60blk[pagenum] - 1]),
+//	the same result, and nothing stored on a hit, as T60's hit stores nothing. The page
+//	number check against ChunksInFile comes first in the full path; a T60 hit cannot fail
+//	it, as t60limit is at most PMSoundStart (T60_Reset), which is below ChunksInFile.
+//	LGT60Hit keeps AX (the page number, for the full path) and returns in BX (0: no hit).
+//
+memptr LGT60Hit(int pagenum);
+#pragma aux LGT60Hit =						\
+	"xor bx,bx"								\
+	"cmp ax,word ptr t60limit"				\
+	"jae lgdone"							\
+	"mov bx,seg t60blk"						\
+	"mov es,bx"								\
+	"mov bx,ax"								\
+	"mov bl,byte ptr es:t60blk[bx]"			\
+	"xor bh,bh"								\
+	"add bx,bx"								\
+	"jz lgdone"								\
+	"mov bx,word ptr MainMemPages-2[bx]"	\
+"lgdone:"									\
+	parm [ax] value [bx] modify exact [bx es];
+
+static memptr LGGetPageSlow(int pagenum);
 memptr
 PM_GetPage(int pagenum)
+{
+	memptr	result;
+
+	if ((result = LGT60Hit(pagenum)) != 0)
+	{
+		return(result);
+	}
+	return(LGGetPageSlow(pagenum));
+}
+
+static memptr
+LGGetPageSlow(int pagenum)
 {
 	memptr	result;
 

@@ -1171,7 +1171,238 @@ int T41LineY (int frac, int step, int start, int end, int inc);
 "lyo: pop bp"					\
 	parm [dx] [ax] [si] [di] [cx] value [ax] modify exact [ax bx dx si];
 
+/*
+	LGE: the whole of T41's CheckLine in one assembly sequence
+	(LGCheckLine): the set-up of both walks in registers (Watcom kept the sixteen ints in stack
+	slots: about 1,300 clocks a call before the first tile), then T41D's two walks, the same
+	instructions. The same arithmetic as the C below, step by step: x1/y1 the words at byte 1
+	of ob->x/ob->y, xt1/yt1 = x1>>8, y1>>8 (arithmetic), x2/y2 = plux/pluy, xt2/yt2 = the
+	player's tiles; xdist = abs(xt2-xt1) (two's complement, -32768 stays negative), the walk
+	when xdist > 0; xstep from the signed compare xt2 > xt1; partial; deltafrac = abs(x2-x1);
+	T41Step's division; T41MulShr8; T41LineX's arguments; then the same for y with T41LineY.
+	It returns 0 (blocked), 1 (clear) or 2: the cases the C below handles another way
+	(xdist > 1024: the C walk; deltafrac <= 0: T41StepC). Then CheckLine runs the C, which
+	gives the original result: CheckLine reads memory and writes nothing, so running it again
+	is the same as running it once.
+*/
+static boolean CheckLineT41 (objtype *ob);
+
+int LGCheckLine (objtype *ob);
+#pragma aux LGCheckLine =				\
+	"push bp"							\
+	"mov si,word ptr [bx+11h]"			\
+	"mov di,word ptr [bx+15h]"			\
+	"mov bx,word ptr player"			\
+	"push word ptr [bx+1ah]"			\
+	"mov bx,word ptr [bx+18h]"			\
+	"push si"							\
+	"push di"							\
+	"mov cx,si"							\
+	"sar cx,8"							\
+	"mov ax,bx"							\
+	"sub ax,cx"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"test ax,ax"						\
+	"jle lgkyj"							\
+	"cmp ax,1024"						\
+	"jg lgkfb"							\
+	"mov ax,si"							\
+	"xor ah,ah"							\
+	"cmp bx,cx"							\
+	"jle lgkxn"							\
+	"neg ax"							\
+	"add ax,256"						\
+	"mov bp,64"							\
+	"jmp short lgkxs"					\
+"lgkyj: jmp lgky"						\
+"lgkfb6: add sp,6"						\
+"lgkfb: add sp,6"						\
+	"mov ax,2"							\
+	"jmp lgkout"						\
+"lgkxn: mov bp,-64"						\
+"lgkxs: shl cx,6"						\
+	"add cx,bp"							\
+	"shl bx,6"							\
+	"add bx,bp"							\
+	"push cx"							\
+	"push bx"							\
+	"push ax"							\
+	"mov ax,word ptr plux"				\
+	"sub ax,si"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"test ax,ax"						\
+	"jle lgkfb6"						\
+	"mov bx,ax"							\
+	"mov ax,word ptr pluy"				\
+	"sub ax,di"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"mov cx,dx"							\
+	"mov dl,ah"							\
+	"xor dh,dh"							\
+	"mov ah,al"							\
+	"xor al,al"							\
+	"cmp dx,bx"							\
+	"jae lgkc1"							\
+	"div bx"							\
+	"cmp ax,0x7fff"						\
+	"jbe lgks1"							\
+"lgkc1: mov ax,0x7fff"					\
+"lgks1: xor ax,cx"						\
+	"sub ax,cx"							\
+	"mov cx,ax"							\
+	"pop dx"							\
+	"imul dx"							\
+	"mov al,ah"							\
+	"mov ah,dl"							\
+	"add ax,di"							\
+	"mov dx,ax"							\
+	"mov ax,cx"							\
+	"mov cx,bp"							\
+	"pop di"							\
+	"pop si"							\
+	"mov bp,ax"							\
+"lgkxl: mov al,dh"						\
+	"cbw"								\
+	"mov bx,ax"							\
+	"add dx,bp"							\
+	"mov al,tilemap[bx+si]"				\
+	"add si,cx"							\
+	"test al,al"						\
+	"jnz lgkxd"							\
+"lgkxc: cmp si,di"						\
+	"jne lgkxl"							\
+	"jmp short lgky"					\
+"lgkxd: jns lgk0"						\
+	"and ax,0x7f"						\
+	"mov bx,ax"							\
+	"shl bx,1"							\
+	"mov ax,bp"							\
+	"or ax,ax"							\
+	"jns lgkxh"							\
+	"inc ax"							\
+"lgkxh: sar ax,1"						\
+	"sub ax,dx"							\
+	"neg ax"							\
+	"cmp ax,doorposition[bx]"			\
+	"jbe lgkxc"							\
+"lgk0: add sp,6"						\
+	"xor ax,ax"							\
+	"jmp lgkout"						\
+"lgky: pop di"							\
+	"pop si"							\
+	"pop bx"							\
+	"mov cx,di"							\
+	"sar cx,8"							\
+	"mov ax,bx"							\
+	"sub ax,cx"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"test ax,ax"						\
+	"jle lgk1j"							\
+	"mov ax,di"							\
+	"xor ah,ah"							\
+	"cmp bx,cx"							\
+	"jle lgkyn"							\
+	"neg ax"							\
+	"add ax,256"						\
+	"mov bp,1"							\
+	"jmp short lgkys"					\
+"lgk1j: jmp lgk1"						\
+"lgkfb3: add sp,6"						\
+	"mov ax,2"							\
+	"jmp lgkout"						\
+"lgkyn: mov bp,-1"						\
+"lgkys: add cx,bp"						\
+	"add bx,bp"							\
+	"push cx"							\
+	"push bx"							\
+	"push ax"							\
+	"mov ax,word ptr pluy"				\
+	"sub ax,di"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"test ax,ax"						\
+	"jle lgkfb3"						\
+	"mov bx,ax"							\
+	"mov ax,word ptr plux"				\
+	"sub ax,si"							\
+	"cwd"								\
+	"xor ax,dx"							\
+	"sub ax,dx"							\
+	"mov cx,dx"							\
+	"mov dl,ah"							\
+	"xor dh,dh"							\
+	"mov ah,al"							\
+	"xor al,al"							\
+	"cmp dx,bx"							\
+	"jae lgkc2"							\
+	"div bx"							\
+	"cmp ax,0x7fff"						\
+	"jbe lgks2"							\
+"lgkc2: mov ax,0x7fff"					\
+"lgks2: xor ax,cx"						\
+	"sub ax,cx"							\
+	"mov cx,ax"							\
+	"pop dx"							\
+	"imul dx"							\
+	"mov al,ah"							\
+	"mov ah,dl"							\
+	"add ax,si"							\
+	"mov dx,ax"							\
+	"mov ax,cx"							\
+	"mov cx,bp"							\
+	"pop di"							\
+	"pop si"							\
+	"mov bp,ax"							\
+"lgkyl: mov al,dh"						\
+	"cbw"								\
+	"shl ax,6"							\
+	"mov bx,ax"							\
+	"add dx,bp"							\
+	"mov al,tilemap[bx+si]"				\
+	"add si,cx"							\
+	"test al,al"						\
+	"jnz lgkyd"							\
+"lgkyc: cmp si,di"						\
+	"jne lgkyl"							\
+"lgk1: mov ax,1"						\
+	"jmp lgkout"						\
+"lgkyd: jns lgkb"						\
+	"and ax,0x7f"						\
+	"mov bx,ax"							\
+	"shl bx,1"							\
+	"mov ax,bp"							\
+	"or ax,ax"							\
+	"jns lgkyh"							\
+	"inc ax"							\
+"lgkyh: sar ax,1"						\
+	"sub ax,dx"							\
+	"neg ax"							\
+	"cmp ax,doorposition[bx]"			\
+	"jbe lgkyc"							\
+"lgkb: xor ax,ax"						\
+"lgkout: pop bp"						\
+	parm [bx] value [ax] modify exact [ax bx cx dx si di];
+
 boolean CheckLine (objtype *ob)
+{
+	int	r;
+
+	r = LGCheckLine (ob);
+	if (r != 2)
+		return r;
+	return CheckLineT41 (ob);
+}
+
+static boolean CheckLineT41 (objtype *ob)
 {
 	int	x1,y1,xt1,yt1,x2,y2,xt2,yt2;
 	int	x,y;

@@ -282,6 +282,47 @@ _SDL_SetDS:						; PROC SDL_SetDS
 %%notime:
 %endmacro
 
+;
+;	LGTIME (LGC): TIME without TASM's NOP padding: the same compare and
+;	the same stores
+;
+%macro	LGTIME 0
+	cmp	word [count_time],2
+	jb	%%notime
+	add	word [_LocalTime],1
+	adc	word [_LocalTime+2],0
+	add	word [_TimeCount],1
+	adc	word [_TimeCount+2],0
+	mov	word [count_time],0
+%%notime:
+%endmacro
+
+;
+;	LGFXTIME (LGC): the effects-and-time step of the 700 Hz ISRs (T50's .fx): DOFX, then the
+;	time. DOFX does nothing when no PC and no AdLib effect is going (both far pointers nil),
+;	so that case only reads the two pointers (no PUSHA/POPA, no ES) and goes on to the time.
+;	AX is free (the ISR saved it). %1: where to go on.
+;
+%macro	LGFXTIME 1
+	mov	byte [fxdown],5
+	mov	ax,[_pcSound]
+	or	ax,[_pcSound+2]
+	or	ax,[_alSound]
+	or	ax,[_alSound+2]
+	jnz	%%full
+	inc	word [count_time]
+	LGTIME
+	jmp	%1
+%%full:
+	pusha
+	push	es
+	DOFX
+	inc	word [count_time]
+	LGTIME
+	pop	es
+	popa
+	jmp	%1
+%endmacro
 
 ;
 ;	COMMONEND
@@ -458,15 +499,7 @@ _SDL_t0FastAsmService:
 	jmp	.sspump
 
 .fx:
-	mov	byte [fxdown],5
-	pusha
-	push	es
-	DOFX
-	inc	word [count_time]
-	TIME
-	pop	es
-	popa
-	jmp	.music
+	LGFXTIME .music
 
 .due:
 	push	dx
@@ -542,6 +575,48 @@ _SDL_t0FastAsmService:
 	popa
 	jmp	.exit
 
+;
+;	LGt0FastNoSS (LGC): the 700 Hz ISR above without the Sound Source
+;	test, for SDL_SetTimerSpeed to install while DigiMode is not sds_SoundSource. ssSample is
+;	set only by SDL_SSPlaySample (DigiMode sds_SoundSource) and cleared by SD_StopDigitized
+;	before DigiMode changes, so in the other modes it is nil and the test never passes: the
+;	same work in the same order. Music events due go to the shared path above (it ends at
+;	the Sound Source test, which then finds nil and exits).
+;
+global	_LGt0FastNoSS
+_LGt0FastNoSS:
+	push	ds
+	push	ax
+	mov	ds,[cs:MyDS]
+
+	dec	byte [fxdown]					; Time to do PC/AdLib effects & time?
+	jz	.fx
+.music:
+	cmp	byte [_sqActive],0				; Is the sequencer active?
+	je	.exit
+	sub	word [_sqWait],1				; One tick nearer the next event; CF: due now
+	jc	.due0
+.exit:
+	mov	ax,[_TimerDivisor]
+	add	[_TimerCount],ax
+	jc	.chain
+	mov	al,20h
+	out	20h,al
+	pop	ax
+	pop	ds
+	iret
+.chain:
+	pushf
+	call	far [_t0OldService]
+	pop	ax
+	pop	ds
+	iret
+.due0:
+	jmp	_SDL_t0FastAsmService.due
+
+.fx:
+	LGFXTIME .music
+
 
 ;
 ;	SDL_t0SlowAsmService
@@ -562,26 +637,40 @@ _SDL_t0SlowAsmService:
 	out	dx,al
 %endif
 
-	push ds
-	push ax
-
+;	LGC: the same work in the same order without TASM's NOP padding,
+;	with one test for "no PC and no AdLib effect" (the four pointer words ORed: zero exactly
+;	when both far pointers are nil) and no taken jump on the path with nothing to do.
+	push	ds
+	push	ax
 	mov	ds,[cs:MyDS]
 
 	inc	word [count_time]
-	TIME
+	LGTIME
 
-	mov	ax,[_pcSound]			; Is there a PC sound effect going?
+	mov	ax,[_pcSound]			; A PC or an AdLib sound effect going?
 	or	ax,[_pcSound+2]
-	JCCF	nz,.dofull
-
-	mov	ax,[_alSound]			; Is there an AdLib sound effect going?
+	or	ax,[_alSound]
 	or	ax,[_alSound+2]
-	JCCFL	z,.nosave
-
+	jnz	.dofull
+.nosave:
+	mov	ax,[_TimerDivisor]
+	add	[_TimerCount],ax
+	jc	.chain
+	mov	al,20h
+	out	20h,al
+	pop	ax
+	pop	ds
+	iret
+.chain:
+	pushf
+	call	far [_t0OldService]
+	pop	ax
+	pop	ds
+	iret
 .dofull:
 	pusha
-	push es
-
+	push	es
 	DOFX
-
-	COMMONEND
+	pop	es
+	popa
+	jmp	.nosave

@@ -694,7 +694,13 @@ static	long		longtemp;
 void __cdecl ScaleShapeA (int xcenter, unsigned shapeseg, unsigned height,
 	unsigned scalerseg, int simple);
 
-void ScaleShape (int xcenter, int shapenum, unsigned height)
+//
+// SP3C: ScaleShape's head (PM_GetSpritePage, the scale checks, the
+// scaler, the call of ScaleShapeA) is SP3DrawVis's, in WL_SC_A.ASM. What stays in C is the
+// rest, for a shape with leftpix 0 (none in WL6): the same loops, from the shape and the
+// scaler that the assembly fetched.
+//
+void SP3ScaleShapeC (int xcenter, unsigned shapeseg, unsigned height, unsigned compseg)
 {
 	t_compshape	far *shape;
 	t_compscale far *comptable;
@@ -704,12 +710,9 @@ void ScaleShape (int xcenter, int shapenum, unsigned height)
 	boolean		leftvis,rightvis;
 
 
-	shape = MEMPTR(PM_GetSpritePage (shapenum));
-
-	scale = height>>3;						// low three bits are fractional
-	if (!scale || scale>maxscale)
-		return;								// too close or far away
-	comptable = MEMPTR(scaledirectory[scale]);
+	shape = MEMPTR(shapeseg);
+	scale = height>>3;
+	comptable = MEMPTR(compseg);
 
 	if (shape->leftpix)		// (leftpix 0: srcx wraps below; no WL6 sprite has it)
 	{

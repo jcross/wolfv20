@@ -1254,6 +1254,13 @@ boolean SP2TransformTile (int tx, int ty, int *dispx, int *dispheight);
 #define TransformTile(x,y,px,ph)	SP2TransformTile (x,y,px,ph)
 
 
+//
+// SP3C: the draw order and the draws in assembly (WL_SC_A.ASM): the same
+// stable insertion sort of vislist[0..n-1] by viewheight, then ScaleShape's work for each in
+// that order (PM_GetSpritePage, the scale checks, ScaleShapeA; SP3ScaleShapeC for leftpix 0).
+//
+void SP3DrawVis (int n);
+#pragma aux SP3DrawVis "_*" parm [ax] modify [ax bx cx dx si di es];
 
 void DrawScaleds (void)
 {
@@ -1342,20 +1349,7 @@ void DrawScaleds (void)
 	if (!numvisable)
 		return;									// no visable objects
 
-	for (i = 0; i<numvisable; i++)
-	{
-		t = &vislist[i];
-		height = t->viewheight;
-		for (j = i; j>0 && order[j-1]->viewheight > height; j--)
-			order[j] = order[j-1];
-		order[j] = t;
-	}
-
-	for (i = 0; i<numvisable; i++)
-	{
-		t = order[i];
-		ScaleShape(t->viewx,t->shapenum,t->viewheight);
-	}
+	SP3DrawVis (numvisable);
 }
 
 //==========================================================================

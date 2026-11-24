@@ -681,6 +681,36 @@ void DoorClosing (int door)
 =====================
 */
 
+/*
+	LGD: MoveDoors' walk over the doors in registers. LGNextDoor(door)
+	is the first door from door on whose action is not dr_closed, or doornum when there is
+	none (door itself when door >= doornum). The switch below does nothing for a closed door,
+	so MoveDoors calls the same door functions on the same doors in the same order.
+	Watcom's loop cost about 180 clocks a door (22 doors a frame on demo 0, nearly all closed):
+	an index multiply by 10 and three compares each. Here: 13 code bytes a closed door.
+	Offsets in doorobj_t (WL_DEF.H, -zp2 -ei): action 6, size 10, checked by LGDoorChk.
+*/
+#include <stddef.h>
+typedef char LGDoorChk[(offsetof(doorobj_t,action) == 6 && sizeof(doorobj_t) == 10
+	&& sizeof(doorobjlist[0].action) == 2 && dr_closed == 1) ? 1 : -1];
+
+int LGNextDoor (int door);
+#pragma aux LGNextDoor =					\
+	"mov cx,word ptr doornum"				\
+	"sub cx,ax"								\
+	"jle lgend"								\
+	"mov bx,ax"								\
+	"shl bx,2"								\
+	"add bx,ax"								\
+	"shl bx,1"								\
+"lgnext:"									\
+	"cmp word ptr doorobjlist+6[bx],1"		\
+	"jne lgend"								\
+	"add bx,10"								\
+	"inc ax"								\
+	"loop lgnext"							\
+"lgend:"									\
+	parm [ax] value [ax] modify exact [ax bx cx];
 
 void MoveDoors (void)
 {
@@ -689,7 +719,7 @@ void MoveDoors (void)
 	if (gamestate.victoryflag)		// don't move door during victory sequence
 		return;
 
-	for (door = 0 ; door < doornum ; door++)
+	for (door = LGNextDoor (0) ; door < doornum ; door = LGNextDoor (door+1))
 		switch (doorobjlist[door].action)
 		{
 		case dr_open:

@@ -261,82 +261,223 @@ FL_VISABLE	equ	08h
 segment WL_SC_A_TEXT
 
 
+;
+; SP3A: the same scan with fewer bus bytes per actor. Most actors fail
+; the test, and a failing actor needs all nine reads; here each is a scasb (1 byte, against
+; 3 for cmp al,[si+d8]) walking the three rows of the 3x3 block (ES = DGROUP), and the shape
+; test moves behind the tile test: it is needed only when the tile test holds (an actor without
+; a shape is passed over: the C loop continues before its test) or when FL_VISABLE is set on a
+; failing actor (the C loop clears it, for an actor with a shape). A failing actor whose flag
+; is already clear needs no write (the C loop's write would store the same byte). The tile
+; reads are the C expression's (all reads, in another order: the same result).
+;
 global	_SP2NextActor
 _SP2NextActor:
+	push	es
+	push	ds
+	pop	es							; ES = DGROUP (spotvis) for scasb
 .next:
 	mov	bx,[bx+OB_NEXT]
 	test	bx,bx
 	jz	short .ret					; the end of the list
-	mov	si,[bx+OB_STATE]
-	cmp	word [si+ST_SHAPE],0
-	je	short .next					; no shape
 	mov	si,[bx+OB_TILEX]
 	shl	si,6
 	add	si,[bx+OB_TILEY]			; spotloc = (tilex<<6)+tiley
-	mov	di,si
-	add	si,_spotvis
-	cmp	al,[si]
-	je	short .ret					; its own tile
-	cmp	al,[si-1]
-	je	short .t1
+	lea	di,[si+_spotvis-65]
+	scasb							; (tx-1, ty-1)
+	je	short .m65
+.c65:
+	scasb							; (tx-1, ty)
+	je	short .m64
+.c64:
+	scasb							; (tx-1, ty+1)
+	je	short .m63
+.c63:
+	add	di,byte 61
+	scasb							; (tx, ty-1)
+	je	short .m1
 .c1:
-	cmp	al,[si+1]
-	je	short .t2
-.c2:
-	cmp	al,[si-65]
-	je	short .t3
-.c3:
-	cmp	al,[si-64]
-	je	short .t4
-.c4:
-	cmp	al,[si-63]
-	je	short .t5
-.c5:
-	cmp	al,[si+65]
-	je	short .t6
-.c6:
-	cmp	al,[si+64]
-	je	short .t7
-.c7:
-	cmp	al,[si+63]
-	je	short .t8
-.c8:
+	scasb							; (tx, ty): its own tile
+	je	short .seen
+	scasb							; (tx, ty+1)
+	je	short .p1
+.cp1:
+	add	di,byte 61
+	scasb							; (tx+1, ty-1)
+	je	short .p63
+.cp63:
+	scasb							; (tx+1, ty)
+	je	short .p64
+.cp64:
+	scasb							; (tx+1, ty+1)
+	je	short .p65
+.fail:
+	test	byte [bx+OB_FLAGS],FL_VISABLE
+	jz	short .next					; not seen, and the flag is already clear
+	mov	si,[bx+OB_STATE]
+	cmp	word [si+ST_SHAPE],0
+	je	short .next					; no shape: untouched
 	and	byte [bx+OB_FLAGS],~FL_VISABLE & 0ffh
 	jmp	short .next
+.seen:
+	mov	si,[bx+OB_STATE]
+	cmp	word [si+ST_SHAPE],0
+	je	short .next					; no shape: passed over
 .ret:
+	pop	es
 	retf
-.t1:
-	cmp	byte [di+_tilemap-1],0
-	je	short .ret
+.m65:
+	cmp	byte [si+_tilemap-65],0
+	je	short .seen
+	jmp	short .c65
+.m64:
+	cmp	byte [si+_tilemap-64],0
+	je	short .seen
+	jmp	short .c64
+.m63:
+	cmp	byte [si+_tilemap-63],0
+	je	short .seen
+	jmp	short .c63
+.m1:
+	cmp	byte [si+_tilemap-1],0
+	je	short .seen
 	jmp	short .c1
-.t2:
-	cmp	byte [di+_tilemap+1],0
-	je	short .ret
-	jmp	short .c2
-.t3:
-	cmp	byte [di+_tilemap-65],0
-	je	short .ret
-	jmp	short .c3
-.t4:
-	cmp	byte [di+_tilemap-64],0
-	je	short .ret
-	jmp	short .c4
-.t5:
-	cmp	byte [di+_tilemap-63],0
-	je	short .ret
-	jmp	short .c5
-.t6:
-	cmp	byte [di+_tilemap+65],0
-	je	short .ret
-	jmp	short .c6
-.t7:
-	cmp	byte [di+_tilemap+64],0
-	je	short .ret
-	jmp	short .c7
-.t8:
-	cmp	byte [di+_tilemap+63],0
-	je	short .ret
-	jmp	short .c8
+.p1:
+	cmp	byte [si+_tilemap+1],0
+	je	short .seen
+	jmp	short .cp1
+.p63:
+	cmp	byte [si+_tilemap+63],0
+	je	short .seen
+	jmp	short .cp63
+.p64:
+	cmp	byte [si+_tilemap+64],0
+	je	short .seen
+	jmp	short .cp64
+.p65:
+	cmp	byte [si+_tilemap+65],0
+	je	short .seen
+	jmp	short .fail					; (the last tile: a wall)
 
+
+;=============================================================================================
+; SP3C: DrawScaleds' draw order and draws, and ScaleShape's head.
+;
+;   void SP3DrawVis (int n);	(AX = n >= 1: vislist[0..n-1]); far
+;
+; The same stable insertion sort as DrawScaleds' C loop (an object goes before the ones whose
+; viewheight is greater, signed), with a sentinel below order[0] (viewheight -32768: never
+; greater) in place of the j > 0 test; then, for each object in that order, what ScaleShape
+; does: PM_GetSpritePage (PM_GetPage (PMSpriteStart + shapenum)), scale = height >> 3, nothing
+; for scale 0 or above maxscale (an unsigned compare, as in C), the scaler
+; scaledirectory[scale], and ScaleShapeA (xcenter, shape, height, scaler, 0) for leftpix != 0,
+; else ScaleShape's C loops (SP3ScaleShapeC, WL_SCALE.C). order[] is in the frame (SS = DS =
+; DGROUP, as for the C code's order[]).
+;=============================================================================================
+extern	_vislist			;visobj_t [MAXVISABLE]: viewx, viewheight, shapenum
+extern	_PMSpriteStart		;WORD
+extern	_maxscale			;WORD (int)
+extern	_scaledirectory		;WORD [MAXSCALEHEIGHT+1] (segments)
+extern	PM_GetPage_			;far; AX -> AX (keeps BX CX DX SI DI)
+extern	SP3ScaleShapeC_		;far; AX DX BX CX
+
+SP3MAXVIS	equ	50				; MAXVISABLE (WL_DRAW.C)
+%define	V_END	bp-2				; the end of vislist's n entries, then of order[]
+%define	V_ORD	bp-4-2*SP3MAXVIS	; order[0]; order[-1] at V_ORD-2, the sentinel at V_ORD-6
+SP3VLOCALS	equ	4+2*SP3MAXVIS+6
+
+segment WL_SC_A_TEXT
+
+global	_SP3DrawVis
+_SP3DrawVis:
+	push	bp
+	mov	bp,sp
+	sub	sp,SP3VLOCALS
+	mov	cx,ax
+	shl	ax,1
+	add	ax,cx
+	shl	ax,1						; 6n
+	add	ax,_vislist
+	mov	[V_END],ax
+	lea	cx,[V_ORD]					; &order[0]
+	mov	word [V_ORD-4],8000h		; the sentinel's viewheight
+	lea	ax,[V_ORD-6]
+	mov	[V_ORD-2],ax				; order[-1] = the sentinel
+	mov	ax,cx						; AX = &order[i]
+	mov	si,_vislist					; SI = &vislist[i]
+.sort:
+	mov	dx,[si+2]					; its viewheight
+	mov	bx,ax						; BX = &order[j], j = i
+	mov	di,[bx-2]					; order[j-1]
+	cmp	[di+2],dx
+	jle	short .put					; not greater: it stays after it
+.shift:
+	mov	[bx],di						; order[j] = order[j-1]
+	dec	bx
+	dec	bx
+	mov	di,[bx-2]
+	cmp	[di+2],dx
+	jg	short .shift
+.put:
+	mov	[bx],si						; order[j] = &vislist[i]
+	inc	ax
+	inc	ax
+	add	si,byte 6
+	cmp	si,[V_END]
+	jb	short .sort
+	mov	[V_END],ax					; from here: the end of order[]
+	mov	di,cx
+.draw:								; DI = &order[i]
+	mov	si,[di]
+	push	di
+	mov	ax,[si]						; viewx
+	mov	dx,[si+4]					; shapenum
+	mov	bx,[si+2]					; viewheight
+	call	sp3scale
+	pop	di
+	inc	di
+	inc	di
+	cmp	di,[V_END]
+	jb	short .draw
+	mov	sp,bp
+	pop	bp
+	retf
+
+;
+; sp3scale: ScaleShape (AX = xcenter, DX = shapenum, BX = height). Changes AX BX CX DX SI ES.
+;
+sp3scale:
+	push	ax
+	push	bx
+	mov	ax,[_PMSpriteStart]
+	add	ax,dx
+	call	far PM_GetPage_			; AX = the shape's segment
+	pop	bx
+	pop	dx							; xcenter
+	mov	si,bx
+	shr	si,3						; scale = height>>3
+	jz	short .ret					; too far away
+	cmp	si,[_maxscale]
+	ja	short .ret					; too close
+	shl	si,1
+	mov	cx,[_scaledirectory+si]		; the scaler
+	mov	es,ax
+	cmp	word [es:0],0				; shape->leftpix
+	je	short .c0
+	xor	si,si
+	push	si						; simple = 0
+	push	cx						; scalerseg
+	push	bx						; height
+	push	ax						; shapeseg
+	push	dx						; xcenter
+	push	cs
+	call	_ScaleShapeA
+	add	sp,10
+.ret:
+	ret
+.c0:								; leftpix 0 (no WL6 sprite has it): the C loops
+	xchg	ax,dx					; AX = xcenter, DX = shape, BX = height, CX = scaler
+	call	far SP3ScaleShapeC_
+	ret
 
 %include "SP2_XF.INC"				; SP2C: the sprite transforms

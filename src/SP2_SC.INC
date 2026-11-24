@@ -321,9 +321,7 @@ SP2PSTEP	equ	2
 	mov	[cs:sp2_ph],ax
 	mov	ax,4
 	sub	ax,bx
-	mov	[cs:sp2_plp],ax				; SI = 2t + 4-2*leftpix: the column's dataofs entry
-	xor	ax,ax
-	mov	[cs:sp2_cmd1],ax			; ... which sp2w1 reads as its list pointer
+	mov	[cs:sp2_plp],ax				; the column's segment list is [ds:2t + 4-2*leftpix]
 	mov	[S_SB],cx
 	mov	ax,cx
 	dec	ax
@@ -388,15 +386,64 @@ SP2PSTEP	equ	2
 	mov	[cs:sp2_ptab],bx			; [cs:2x + this] = 2*t(x - xoff)
 	shl	ax,1
 	mov	di,ax						; DI = 2x
+;
+; SP3B: the column's drawing in the loop itself (sp2w1 and its segment
+; loop, sp2seg1, copied: the same masks, OUTs, segments, RETF patches and scaler calls). No
+; call and return per column, no SI to keep, and the texel's segment list is read through a
+; patched displacement (4-2*leftpix) instead of an add.
+;
 .ploop:
 	cmp	word [ss:_wallheight+di],strict word 0	; height
 sp2_ph	equ	$-2
 	jae	short .pskip				; obscured by closer wall
+	push	di
 	mov	si,[cs:word di+0]			; 2*t(p)
 sp2_ptab	equ	$-2
-	add	si,strict word 0			; + 4-2*leftpix
+	mov	si,[word si+0]				; the column's segment list, [ds:2t + 4-2*leftpix]
 sp2_plp	equ	$-2
-	call	sp2w1
+	mov	cx,di
+	shr	cx,1
+	and	cl,3
+	mov	al,1
+	shl	al,cl
+	mov	dx,SC_INDEX+1
+	out	dx,al						; set map mask register
+	shr	di,3						; X in bytes
+	add	di,[S_BUF]
+	mov	[S_BASE],di
+	mov	cx,SP2STRIDE				; stride for the scaler
+	mov	dx,es						; segment of scaler
+.pseg:								; sp2seg1
+	lodsw							; end*2 (0 ends the list)
+	test	ax,ax
+	jz	short .pend
+	xchg	ax,bx
+	mov	bx,[es:bx]					; codeofs[end]: where the RETF goes
+	lodsw							; top
+	xchg	ax,di
+	lodsw							; start*2
+	push	si						; the list, for the next segment
+	xchg	ax,si
+	mov	ax,[es:si]					; codeofs[start]: the entry
+	cmp	ax,bx
+	je	short .pempty				; no pixel at this scale (the scaler would return at once)
+	mov	[S_ENT],ax
+	mov	ax,[es:si+SA_ROWOFS]		; row of the first pixel there
+	shr	si,1
+	add	si,di						; SI = top + start (S2E)
+	add	ax,[S_BASE]
+	xchg	ax,di
+	mov	ah,[es:bx]					; save old value (the scaler keeps AH)
+	mov	byte [es:bx],OP_RETF		; patch a RETF in
+	mov	es,[S_SCR]
+	call	far [S_ENT]				; scale the segment of pixels
+	mov	es,dx						; segment of scaler
+	mov	[es:bx],ah					; unpatch the RETF
+.pempty:
+	pop	si
+	jmp	short .pseg
+.pend:
+	pop	di
 .pskip:
 	add	di,SP2PSTEP
 	cmp	di,strict word 0			; 2*(the column after the last)
