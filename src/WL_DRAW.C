@@ -1202,6 +1202,57 @@ byte VisNine (byte *p);
 	"or al,ah"					\
 	parm [bx] value [al] modify exact [ax];
 
+/*
+=====================
+=
+= SP2B: DrawScaleds' two scans, tighter
+=
+= - statics: the list end is a sentinel. For the scan, the slot at
+=   laststatobj (the first unused one) gets a visspot that points at
+=   spotstamp, so the scan stops there without a bound test, two statics
+=   per loop; the slot's old pointer is put back after the loop. (With the
+=   list full, laststatobj is past the array: T21's bounded scan.)
+= - actors: SP2NextActor (WL_SC_A.ASM) walks the list from obj->next on and
+=   returns the next actor with a shape whose nine-tile test (T09's
+=   SpotSeen, the same reads in the same order) holds, clearing FL_VISABLE
+=   on the ones whose test fails, as the C loop does; actors without a
+=   shape are passed over untouched. The rest stays in C.
+=
+=====================
+*/
+
+// the next static from si on (si included) whose visspot holds the stamp; the sentinel at the
+// list end always does. Two statics per loop
+statobj_t *SP2NextStatic (statobj_t *si, byte stamp);
+#pragma aux SP2NextStatic =		\
+	"next:	mov bx,[si+2]"		\
+	"	cmp al,[bx]"			\
+	"	je found"				\
+	"	mov bx,[si+10]"			\
+	"	add si,16"				\
+	"	cmp al,[bx]"			\
+	"	jne next"				\
+	"	sub si,8"				\
+	"found:"					\
+	parm [si] [al] value [si] modify exact [si bx];
+
+objtype *SP2NextActor (objtype *obj, unsigned stamp);
+#pragma aux SP2NextActor "_*" parm [bx] [ax] value [bx] modify exact [bx si di];
+
+
+//
+// SP2C: TransformActor and TransformTile in assembly (WL_SC_A.ASM,
+// SP2_XF.INC), with ny*scale and its division by nx inline. The same results (checked case by
+// case against these C functions' arithmetic). They keep every register but
+// AX, as the C functions do.
+//
+void SP2TransformActor (objtype *ob);
+#pragma aux SP2TransformActor "_*" parm [ax] modify exact [ax];
+boolean SP2TransformTile (int tx, int ty, int *dispx, int *dispheight);
+#pragma aux SP2TransformTile "_*" parm [ax] [dx] [bx] [cx] value [ax] modify exact [ax];
+#define TransformActor(ob)			SP2TransformActor (ob)
+#define TransformTile(x,y,px,ph)	SP2TransformTile (x,y,px,ph)
+
 
 
 void DrawScaleds (void)
@@ -1214,6 +1265,7 @@ void DrawScaleds (void)
 	visobj_t	*vp,*vmax,*t;
 	visobj_t	*order[MAXVISABLE];
 	byte		stamp = spotstamp;
+	byte		*sentspot;
 
 	vp = &vislist[0];
 	vmax = &vislist[MAXVISABLE-1];
@@ -1222,8 +1274,16 @@ void DrawScaleds (void)
 //
 // place static objects
 //
+	if (last != &statobjlist[MAXSTATS])
+	{
+		sentspot = last->visspot;
+		last->visspot = &spotstamp;			// the sentinel: its "tile" holds the stamp
+	}
 	for (statptr = &statobjlist[0] ; statptr != last ; statptr++)
 	{
+		if (last != &statobjlist[MAXSTATS])
+			statptr = SP2NextStatic (statptr,stamp);	// stops at last at the latest
+		else
 		statptr = NextVisStatic (statptr,last,stamp);	// skip the statics not visable
 		if (statptr == last)
 			break;
@@ -1244,20 +1304,15 @@ void DrawScaleds (void)
 		if (vp < vmax)						// don't let it overflow
 			vp++;
 	}
+	if (last != &statobjlist[MAXSTATS])
+		last->visspot = sentspot;
 
 //
 // place active objects
 //
-	for (obj = player->next;obj;obj=obj->next)
+	for (obj = player ; (obj = SP2NextActor (obj,stamp)) != NULL ; )
 	{
-		if (!(vp->shapenum = obj->state->shapenum))
-			continue;						// no shape
-
-		spotloc = (obj->tilex<<6)+obj->tiley;
-		visspot = &spotvis[0][0]+spotloc;
-
-		tilespot = &tilemap[0][0]+spotloc;
-		if (SpotSeen (visspot,tilespot,stamp))
+		vp->shapenum = obj->state->shapenum;	// (nonzero, and the tiles are seen)
 		{
 			obj->active = true;
 			TransformActor (obj);
@@ -1276,8 +1331,6 @@ void DrawScaleds (void)
 				vp++;
 			obj->flags |= FL_VISABLE;
 		}
-		else
-			obj->flags &= ~FL_VISABLE;
 	}
 	visptr = vp;
 
