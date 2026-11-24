@@ -82,9 +82,11 @@ group DGROUP _DATA
 
 	extern	_SoundNumber	;WORD
 	extern	_SoundPriority	;WORD
+	extern	_sqWait			;WORD: 700 Hz ticks until the next music event (ID_SD.C)
 
 count_time	dw	0
 count_fx	dw	0
+fxdown		db	5			; T50: count_fx as a down counter (effects every 5th 700 Hz tick)
 
 pcdtab	db	00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b
 		db	00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b,00b
@@ -157,6 +159,30 @@ _SDL_SetDS:						; PROC SDL_SetDS
 	add	sp,4
 %endmacro
 
+;
+;	OPLOUT (T50)
+;	Write AH to OPL register AL, inline, with the waits the YM3812 asks for and no more.
+;	Yamaha YM3812 Application Manual, section 2-4 "Bus Control", table 2-2: 12 master clock
+;	cycles after an address write, 84 after a data write (3.58 MHz: 3.35 us and 23.47 us).
+;	On the NuXT one IN costs 14 clocks at 9.5455 MHz (1.467 us, V20BENCH OPL_IN_388), so
+;	3 INs = 42 clocks >= 32 and 16 INs = 224 clocks = 84 x 8/3 exactly; the instructions
+;	around them are extra margin. (id's alOut: 6 and 35 INs, J. S. Lee's 1992 figures.)
+;	Interrupts must be off (it runs inside the timer ISR). Clobbers AL and DX.
+;
+%macro	OPLOUT 0
+	mov	dx,388h
+	out	dx,al
+	in	al,dx
+	in	al,dx
+	in	al,dx
+	inc	dx
+	mov	al,ah
+	out	dx,al
+	dec	dx
+%rep 16
+	in	al,dx
+%endrep
+%endmacro
 
 ;
 ;	DOFX
@@ -216,28 +242,28 @@ _SDL_SetDS:						; PROC SDL_SetDS
 	les	di,[_alSound]				; AdLib sound effects
 	mov	ax,es
 	or	ax,di
-	JCCF	z,%%noal					; nil pointer - no AdLib effect going
+	jz	%%noal						; nil pointer - no AdLib effect going
 
-	xor	ah,ah
-	mov	al,[es:di]
-	or	al,al
-	JCCF	z,%%aldone
-
-	CALL_alOut alFreqL,ax
-	mov	ax,[_alBlock]
-
+	mov	ah,[es:di]					; the same writes as below, through OPLOUT
+	or	ah,ah
+	jz	%%aldone
+	mov	al,alFreqL
+	OPLOUT
+	mov	ah,[_alBlock]
 %%aldone:
-	CALL_alOut alFreqH,ax
+	mov	al,alFreqH
+	OPLOUT
 	inc	word [_alSound]
 	dec	word [_alLengthLeft]
-	JCCF	nz,%%noal
+	jnz	%%noal
 
-	mov	ax,0
+	xor	ax,ax
 	mov	[_alSound],ax				; Zero the pointer
 	mov	[_alSound + 2],ax
 	mov	[_SoundNumber],ax    		; Indicate no sound
 	mov	[_SoundPriority],ax			;  with no priority
-	CALL_alOut alFreqH,ax			; Turn off the sound
+	mov	al,alFreqH					; Turn off the sound (AH = 0)
+	OPLOUT
 %%noal:
 
 %endmacro
@@ -391,101 +417,100 @@ _SDL_t0ExtremeAsmService:
 global	_SDL_t0FastAsmService
 _SDL_t0FastAsmService:
 
-	COMMONSTART
+;	T50: the same work in the same order (effects and time every 5th tick, then the music
+;	events due, then the Sound Source FIFO), but a tick with nothing to do saves only AX and
+;	DS: no PUSHA, no 32-bit alTimeCount/sqHackTime compare (a down counter of ticks to the
+;	next event instead), and the OPL writes are inline (OPLOUT). HackCount, which nothing
+;	reads, is no longer counted.
+	push	ds
+	push	ax
+	mov	ds,[cs:MyDS]
 
-	inc	word [count_fx]					; Time to do PC/AdLib effects & time?
-	cmp	word [count_fx],5
-	JCCF	ae,.dofull
+	dec	byte [fxdown]					; Time to do PC/AdLib effects & time?
+	jz	.fx
+.music:
+	cmp	byte [_sqActive],0				; Is the sequencer active?
+	je	.ss
+	sub	word [_sqWait],1				; One tick nearer the next event; CF: due now
+	jc	.due0							; (short jumps to near-jump stubs: a 186 has no
+.ss:									;  jcc near, and NASM's jnc/jmp pair would make
+	mov	ax,[_ssSample]					;  the common path take a jump)
+	or	ax,[_ssSample+2]				; Is there a sample for the Sound Source?
+	jnz	.ss0
+.exit:
+	mov	ax,[_TimerDivisor]
+	add	[_TimerCount],ax
+	jc	.chain
+	mov	al,20h
+	out	20h,al
+	pop	ax
+	pop	ds
+	iret
+.chain:
+	pushf
+	call	far [_t0OldService]
+	pop	ax
+	pop	ds
+	iret
+.due0:
+	jmp	.due
+.ss0:
+	jmp	.sspump
 
-	mov	ax,[_sqActive]					; Is the sequencer active?
-	or	ax,ax
-	JCCF	nz,.dofull
-
-	mov	ax,[_ssSample]					; Is there a sample for the Sound Src?
-	or	ax,[_ssSample+2]
-	JCCFL	z,.nosave
-
-.dofull:
+.fx:
+	mov	byte [fxdown],5
 	pusha
-	push es
-
-	cmp	word [count_fx],5
-	JCCFL	b,.nofx
-	mov	word [count_fx],0
+	push	es
 	DOFX
-
 	inc	word [count_time]
 	TIME
-.nofx:
+	pop	es
+	popa
+	jmp	.music
 
-	mov	ax,[_sqActive]
-	or	ax,ax
-	JCCFL	z,.nosq
-
-	mov	ax,[_sqHackLen]
-	or	ax,ax
-	JCCF	z,.sqdone
-
+.due:
+	push	dx
+	push	di
+	push	es
+	cmp	word [_sqHackLen],0				; (an empty song: restart, as the original does)
+	je	.restart
 	les	di,[_sqHackPtr]
-.sqloop:
-	mov	ax,[_sqHackTime+2]
-	cmp	ax,[_alTimeCount+2]
-	JCCF	a,.sqdone
-	mov	ax,[_sqHackTime]
-	cmp	ax,[_alTimeCount]
-	JCCF	a,.sqdone
-
-	mov	ax,[es:di+2]					; Get time to next event
-	add	ax,[_alTimeCount]
-	mov	[_sqHackTime],ax
-	mov	ax,[_alTimeCount+2]
-	adc	ax,0
-	mov	[_sqHackTime+2],ax
-
-	mov	ax,[es:di]						; Get register/value pair
-	xor	bh,bh
-	mov	bl,ah
-	xor	ah,ah
-	CALL_alOut ax,bx
-
+.event:
+	mov	ax,[es:di+2]					; Ticks from this event to the next
+	mov	[_sqWait],ax
+	mov	ax,[es:di]						; Register in AL, value in AH
+	OPLOUT
 	add	di,4
-	mov	[_sqHackPtr],di
-
 	sub	word [_sqHackLen],4
-	jnz	.sqloop
-
-.sqdone:
-	add	word [_alTimeCount],1
-	adc	word [_alTimeCount+2],0
-	mov	ax,[_sqHackLen]
-	or	ax,ax
-	JCCF	nz,.nosq
-
-	mov	ax,[_sqHack]				; Copy pointer
+	jz	.restart
+	cmp	word [_sqWait],0				; The next event is due this tick too
+	je	.event
+	dec	word [_sqWait]					; This tick is over (the original's alTimeCount++)
+	mov	[_sqHackPtr],di
+	jmp	short .evdone
+.restart:
+	mov	ax,[_sqHack]					; Copy pointer
 	mov	[_sqHackPtr],ax
 	mov	ax,[_sqHack+2]
 	mov	[_sqHackPtr+2],ax
-
-	mov	ax,[_sqHackSeqLen]			; Copy length
+	mov	ax,[_sqHackSeqLen]				; Copy length
 	mov	[_sqHackLen],ax
+	mov	word [_sqWait],0				; The first event plays next tick
+.evdone:
+	pop	es
+	pop	di
+	pop	dx
+	jmp	.ss
 
-	mov	ax,0
-	mov	[_alTimeCount],ax			; Reset time counts
-	mov	[_alTimeCount+2],ax
-	mov	[_sqHackTime],ax
-	mov	[_sqHackTime+2],ax
-.nosq:
-
-	les	di,[_ssSample]			; Get pointer to Sound Source sample
-	mov	ax,es
-	or	ax,di
-	JCCF	z,.ssdone				; If nil, skip this
-
+.sspump:
+	pusha
+	push	es
+	les	di,[_ssSample]
 .ssloop:
 	mov	dx,[_ssStatus]			; Check to see if FIFO has any empty slots
 	in	al,dx
 	test al,40h
-	JCCF	nz,.ssdone				; Nope - don't push any more data out
+	jnz	.ssdone					; Nope - don't push any more data out
 
 	mov	dx,[_ssData]
 	mov	al,[es:di]				; al = *ssSample
@@ -513,8 +538,10 @@ _SDL_t0FastAsmService:
 
 	call	far _SDL_DigitizedDone
 .ssdone:
+	pop	es
+	popa
+	jmp	.exit
 
-	COMMONEND
 
 ;
 ;	SDL_t0SlowAsmService

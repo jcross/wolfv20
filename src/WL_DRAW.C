@@ -191,7 +191,45 @@ ansok:
 
 //==========================================================================
 
-#define FBF(a,b)	FixedByFrac(a,b)
+/*
+========================
+=
+= FixedByFracI (T21B)
+=
+= FixedByFrac's instructions inlined at the call (Watcom #pragma aux): a in
+= DX:AX, b in CX:BX, the result in DX:AX. The same arithmetic as the _asm
+= body above (sign of a and of b, two MULs, the 2's complement result); gone
+= are the call, the frame, the spills of the arguments to the stack and the
+= store and reload of the result. Used by the sprite transforms only.
+=
+========================
+*/
+
+fixed FixedByFracI (fixed a, fixed b);
+#pragma aux FixedByFracI =	\
+	"mov si,cx"				\
+	"mov cx,dx"				\
+	"or cx,cx"				\
+	"jns aok"				\
+	"neg cx"				\
+	"neg ax"				\
+	"sbb cx,0"				\
+	"xor si,0x8000"			\
+"aok: mul bx"				\
+	"mov di,dx"				\
+	"mov ax,cx"				\
+	"mul bx"				\
+	"add ax,di"				\
+	"adc dx,0"				\
+	"test si,0x8000"		\
+	"jz ansok"				\
+	"neg dx"				\
+	"neg ax"				\
+	"sbb dx,0"				\
+"ansok:"					\
+	parm [dx ax] [cx bx] value [dx ax] modify exact [ax bx cx dx si di];
+
+#define FBF(a,b)	FixedByFracI(a,b)
 
 /*
 ========================
@@ -1111,43 +1149,98 @@ typedef struct
 
 visobj_t	vislist[MAXVISABLE],*visptr,*visstep,*farthest;
 
+/*
+=====================
+=
+= DrawScaleds (T21)
+=
+= The same objects, the same game-logic side effects (GetBonus, active,
+= FL_VISABLE, TransformActor's fields) and the same drawing order:
+=
+= - statics: the visspot test first (most statics are not in a visible
+=   tile), with the list pointer and its end in registers;
+= - actors: one OR of the nine spotvis bytes around the actor; when it is
+=   zero none of the nine tiles is visible and the original test is false
+=   (each of its terms needs a set spotvis byte). Otherwise the original
+=   test, unchanged;
+= - the draw order: the original selection sort picks the first object with
+=   the least viewheight each time, so it is a stable ascending sort. A
+=   stable insertion sort of pointers gives the same order in O(n) to
+=   O(n^2/2) cheap steps instead of n^2 heavy ones;
+=
+= With T09 (spotvis holds a frame stamp): a tile is seen when its entry is
+= this frame's stamp. The statics compare with the stamp in AL; the actors
+= take T09's SpotSeen test as it is (an OR of stamps says nothing).
+=
+=====================
+*/
+
+// the next static from si on (si itself included) whose tile is visible,
+// or last (dx) if none; si != last on entry. 15 code bytes per static
+statobj_t *NextVisStatic (statobj_t *si, statobj_t *last, byte stamp);
+#pragma aux NextVisStatic =		\
+	"next:	mov bx,[si+2]"		\
+	"	cmp al,[bx]"			\
+	"	je found"				\
+	"	add si,8"				\
+	"	cmp si,dx"				\
+	"	jne next"				\
+	"found:"					\
+	parm [si] [dx] [al] value [si] modify exact [si bx];
+
+// nonzero when any of the nine spotvis bytes around p is set
+byte VisNine (byte *p);
+#pragma aux VisNine =			\
+	"mov ax,[bx-65]"			\
+	"or ax,[bx-1]"				\
+	"or ax,[bx+63]"				\
+	"or al,[bx-63]"				\
+	"or al,[bx+1]"				\
+	"or al,[bx+65]"				\
+	"or al,ah"					\
+	parm [bx] value [al] modify exact [ax];
+
+
+
 void DrawScaleds (void)
 {
-	int 		i,j,least,numvisable,height;
-	memptr		shape;
+	int 		i,j,numvisable,height;
 	byte		*tilespot,*visspot;
-	int			shapenum;
 	unsigned	spotloc;
-
-	statobj_t	*statptr;
+	statobj_t	*statptr,*last;
 	objtype		*obj;
-	register byte	stamp = spotstamp;
+	visobj_t	*vp,*vmax,*t;
+	visobj_t	*order[MAXVISABLE];
+	byte		stamp = spotstamp;
 
-	visptr = &vislist[0];
+	vp = &vislist[0];
+	vmax = &vislist[MAXVISABLE-1];
+	last = laststatobj;				// GetBonus does not change it
 
 //
 // place static objects
 //
-	for (statptr = &statobjlist[0] ; statptr !=laststatobj ; statptr++)
+	for (statptr = &statobjlist[0] ; statptr != last ; statptr++)
 	{
-		if ((visptr->shapenum = statptr->shapenum) == -1)
+		statptr = NextVisStatic (statptr,last,stamp);	// skip the statics not visable
+		if (statptr == last)
+			break;
+
+		if ((vp->shapenum = statptr->shapenum) == -1)
 			continue;						// object has been deleted
 
-		if (!SPOTSET(*statptr->visspot))
-			continue;						// not visable
-
 		if (TransformTile (statptr->tilex,statptr->tiley
-			,&visptr->viewx,&visptr->viewheight) && statptr->flags & FL_BONUS)
+			,&vp->viewx,&vp->viewheight) && statptr->flags & FL_BONUS)
 		{
 			GetBonus (statptr);
 			continue;
 		}
 
-		if (!visptr->viewheight)
+		if (!vp->viewheight)
 			continue;						// to close to the object
 
-		if (visptr < &vislist[MAXVISABLE-1])	// don't let it overflow
-			visptr++;
+		if (vp < vmax)						// don't let it overflow
+			vp++;
 	}
 
 //
@@ -1155,16 +1248,13 @@ void DrawScaleds (void)
 //
 	for (obj = player->next;obj;obj=obj->next)
 	{
-		if (!(visptr->shapenum = obj->state->shapenum))
+		if (!(vp->shapenum = obj->state->shapenum))
 			continue;						// no shape
 
-		spotloc = (obj->tilex<<6)+obj->tiley;	// optimize: keep in struct?
+		spotloc = (obj->tilex<<6)+obj->tiley;
 		visspot = &spotvis[0][0]+spotloc;
-		tilespot = &tilemap[0][0]+spotloc;
 
-		//
-		// could be in any of the nine surrounding tiles
-		//
+		tilespot = &tilemap[0][0]+spotloc;
 		if (SpotSeen (visspot,tilespot,stamp))
 		{
 			obj->active = true;
@@ -1172,50 +1262,45 @@ void DrawScaleds (void)
 			if (!obj->viewheight)
 				continue;						// too close or far away
 
-			visptr->viewx = obj->viewx;
-			visptr->viewheight = obj->viewheight;
-			if (visptr->shapenum == -1)
-				visptr->shapenum = obj->temp1;	// special shape
+			vp->viewx = obj->viewx;
+			vp->viewheight = obj->viewheight;
+			if (vp->shapenum == -1)
+				vp->shapenum = obj->temp1;	// special shape
 
 			if (obj->state->rotate)
-				visptr->shapenum += CalcRotate (obj);
+				vp->shapenum += CalcRotate (obj);
 
-			if (visptr < &vislist[MAXVISABLE-1])	// don't let it overflow
-				visptr++;
+			if (vp < vmax)					// don't let it overflow
+				vp++;
 			obj->flags |= FL_VISABLE;
 		}
 		else
 			obj->flags &= ~FL_VISABLE;
 	}
+	visptr = vp;
 
 //
-// draw from back to front
+// draw from back to front: stable sort by viewheight, ascending
 //
-	numvisable = visptr-&vislist[0];
+	numvisable = vp-&vislist[0];
 
 	if (!numvisable)
 		return;									// no visable objects
 
 	for (i = 0; i<numvisable; i++)
 	{
-		least = 32000;
-		for (visstep=&vislist[0] ; visstep<visptr ; visstep++)
-		{
-			height = visstep->viewheight;
-			if (height < least)
-			{
-				least = height;
-				farthest = visstep;
-			}
-		}
-		//
-		// draw farthest
-		//
-		ScaleShape(farthest->viewx,farthest->shapenum,farthest->viewheight);
-
-		farthest->viewheight = 32000;
+		t = &vislist[i];
+		height = t->viewheight;
+		for (j = i; j>0 && order[j-1]->viewheight > height; j--)
+			order[j] = order[j-1];
+		order[j] = t;
 	}
 
+	for (i = 0; i<numvisable; i++)
+	{
+		t = order[i];
+		ScaleShape(t->viewx,t->shapenum,t->viewheight);
+	}
 }
 
 //==========================================================================

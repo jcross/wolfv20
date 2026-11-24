@@ -200,6 +200,8 @@ static	word			sqMode,sqFadeStep;
 		word			far * volatile sqHackPtr;
 volatile word			sqHackLen;
 volatile long			sqHackTime;
+volatile word			sqWait;		// T50: 700 Hz ticks until the next music event (the ISR's
+									// down counter for sqHackTime - alTimeCount)
 
 //	Internal routines
 		void __cdecl	SDL_DigitizedDone(void);	// called from the ID_SD_A.ASM ISRs
@@ -1318,6 +1320,10 @@ alOut(byte n,byte b)
 	// must leave ES (and DI) alone, as Borland's did: the block below uses only
 	// AL and DX, and the generated frame saves SI/DI and never touches ES
 	// (checked in the disassembly).
+	// T50: the YM3812's own waits (Application Manual, table 2-2: 12 master clocks after the
+	// address, 84 after the data, at 3.58 MHz) in INs of 14 clocks at 9.5455 MHz: 3 and 16.
+	// The wait after the data write stays inside CLI, so the timer ISR can never write the
+	// chip less than 23.5 us after this write (id's alOut re-enabled interrupts first).
 	_asm {
 		pushf
 		cli
@@ -1328,14 +1334,9 @@ alOut(byte n,byte b)
 		in	al,dx
 		in	al,dx
 		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
 		inc	dx
 		mov	al,b
 		out	dx,al
-
-		popf
 
 		dec	dx
 		in	al,dx
@@ -1348,22 +1349,6 @@ alOut(byte n,byte b)
 		in	al,dx
 		in	al,dx
 		in	al,dx
-
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
 		in	al,dx
 		in	al,dx
 		in	al,dx
@@ -1371,11 +1356,7 @@ alOut(byte n,byte b)
 		in	al,dx
 		in	al,dx
 
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
-		in	al,dx
+		popf
 	}
 }
 
@@ -2368,6 +2349,7 @@ SD_StartMusic(MusicGroup far *music)
 		sqHackSeqLen = music->length; sqHackLen = sqHackSeqLen;	// not chained: volatile
 		sqHackTime = 0;
 		alTimeCount = 0;
+		sqWait = 0;
 		SD_MusicOn();
 	}
 

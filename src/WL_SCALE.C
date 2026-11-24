@@ -473,6 +473,10 @@ byte	mask1,mask2,mask3;
 static	long		longtemp;
 
 
+// WL_SC_A.ASM: the column walk of ScaleShape (simple = 0) or
+// SimpleScaleShape (simple = 1) with ScaleLine's drawing, for shapes with leftpix >= 1
+void __cdecl ScaleShapeA (int xcenter, unsigned shapeseg, unsigned height,
+	unsigned scalerseg, int simple);
 
 void ScaleShape (int xcenter, int shapenum, unsigned height)
 {
@@ -491,6 +495,11 @@ void ScaleShape (int xcenter, int shapenum, unsigned height)
 		return;								// too close or far away
 	comptable = MEMPTR(scaledirectory[scale]);
 
+	if (shape->leftpix)		// (leftpix 0: srcx wraps below; no WL6 sprite has it)
+	{
+		ScaleShapeA (xcenter,FP_SEG(shape),height,FP_SEG(comptable),0);
+		return;
+	}
 
 	*(((unsigned *)&linescale)+1)=FP_SEG(comptable);	// seg of far call
 	*(((unsigned *)&linecmds)+1)=FP_SEG(shape);		// seg of shape
@@ -694,6 +703,11 @@ void SimpleScaleShape (int xcenter, int shapenum, unsigned height)
 	scale = height>>1;
 	comptable = MEMPTR(scaledirectory[scale]);
 
+	if (shape->leftpix)
+	{
+		ScaleShapeA (xcenter,FP_SEG(shape),height,FP_SEG(comptable),1);
+		return;
+	}
 
 	*(((unsigned *)&linescale)+1)=FP_SEG(comptable);	// seg of far call
 	*(((unsigned *)&linecmds)+1)=FP_SEG(shape);		// seg of shape
