@@ -2,6 +2,31 @@
 
 #include "WL_DEF.H"
 
+/*
+	LG2D: two C runtime calls of the per-frame actor code made in line.
+	abs (a far call to the runtime's abs_, about 54 clocks): CWD, XOR, SUB give the same two's
+	complement result for every int (abs(-32768) stays -32768, as the runtime's does).
+	ob->speed*tics (long by unsigned: a far call to __U4M, about 152 clocks): the low 32 bits
+	of the product from two unsigned 16 x 16 MULs, speed_lo*tics + ((speed_hi*tics) << 16),
+	which are the 32 bits __U4M returns (signed or not, the low 32 bits are the same).
+*/
+int LG2Abs (int x);
+#pragma aux LG2Abs =						\
+	"cwd"									\
+	"xor ax,dx"								\
+	"sub ax,dx"								\
+	parm [ax] value [ax] modify exact [ax dx];
+#define abs(x)	LG2Abs(x)
+
+long LG2MulTics (long speed, unsigned t);
+#pragma aux LG2MulTics =					\
+	"mov si,ax"								\
+	"mov ax,dx"								\
+	"mul bx"								\
+	"xchg ax,si"							\
+	"mul bx"								\
+	"add dx,si"								\
+	parm [dx ax] [bx] value [dx ax] modify exact [ax dx si];
 
 /*
 =============================================================================
@@ -305,7 +330,7 @@ void T_Projectile (objtype *ob)
 	int		damage;
 	long	speed;
 
-	speed = (long)ob->speed*tics;
+	speed = LG2MulTics(ob->speed,tics);
 
 	deltax = FixedByFrac(speed,costable[ob->angle]);
 	deltay = -FixedByFrac(speed,sintable[ob->angle]);
@@ -1486,7 +1511,7 @@ void T_Will (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -2409,7 +2434,7 @@ void T_Schabb (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -2501,7 +2526,7 @@ void T_Gift (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -2593,7 +2618,7 @@ void T_Fat (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -2992,7 +3017,7 @@ void T_Fake (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -3147,7 +3172,7 @@ void T_Chase (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -3212,7 +3237,7 @@ void T_Ghosts (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -3264,7 +3289,7 @@ void T_DogChase (objtype *ob)
 			return;							// object is blocked in
 	}
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{
@@ -3376,7 +3401,7 @@ void T_Path (objtype *ob)
 	}
 
 
-	move = ob->speed*tics;
+	move = LG2MulTics(ob->speed,tics);
 
 	while (move)
 	{

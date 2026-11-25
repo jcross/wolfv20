@@ -491,9 +491,15 @@ unsigned	postwidth;
 
 // ScalePost (VGA version) is in WL_DR_A.ASM: it uses BP as a general register
 
+// R5E: ScalePost's bufferofs and maxscaleshl2 are immediates; R5EPatch
+// (WL_DR_A.ASM, near, in this segment) writes them. AsmRefresh calls it once a frame; the debug
+// ShapeTest moves bufferofs between its FarScalePost calls, so FarScalePost calls it too.
+void __near R5EPatch (void);
+#pragma aux R5EPatch "_*" parm [] modify exact [ax];
 
 void  FarScalePost (void)				// just so other files can call
 {
+	R5EPatch ();
 	ScalePost ();
 }
 
@@ -1239,10 +1245,57 @@ statobj_t *SP2NextStatic (statobj_t *si, byte stamp);
 objtype *SP2NextActor (objtype *obj, unsigned stamp);
 #pragma aux SP2NextActor "_*" parm [bx] [ax] value [bx] modify exact [bx si di];
 
+// SP4B: SP2NextStatic eight statics a loop, each a pointer read and a
+// scasb (ES = DS); the same statics in the same order, the same stop (the sentinel at the latest)
+statobj_t *SP4NextStatic (statobj_t *si, byte stamp);
+#pragma aux SP4NextStatic =		\
+	"push ds"					\
+	"pop es"					\
+	"next:	mov di,[si+2]"		\
+	"	scasb"					\
+	"	je f0"					\
+	"	mov di,[si+10]"			\
+	"	scasb"					\
+	"	je f1"					\
+	"	mov di,[si+18]"			\
+	"	scasb"					\
+	"	je f2"					\
+	"	mov di,[si+26]"			\
+	"	scasb"					\
+	"	je f3"					\
+	"	mov di,[si+34]"			\
+	"	scasb"					\
+	"	je f4"					\
+	"	mov di,[si+42]"			\
+	"	scasb"					\
+	"	je f5"					\
+	"	mov di,[si+50]"			\
+	"	scasb"					\
+	"	je f6"					\
+	"	mov di,[si+58]"			\
+	"	add si,64"				\
+	"	scasb"					\
+	"	jne next"				\
+	"	sub si,8"				\
+	"	jmp f0"					\
+	"f1:	add si,8"			\
+	"	jmp f0"					\
+	"f2:	add si,16"			\
+	"	jmp f0"					\
+	"f3:	add si,24"			\
+	"	jmp f0"					\
+	"f4:	add si,32"			\
+	"	jmp f0"					\
+	"f5:	add si,40"			\
+	"	jmp f0"					\
+	"f6:	add si,48"			\
+	"f0:"						\
+	parm [si] [al] value [si] modify exact [si di es];
+#define SP2NextStatic(s,st)	SP4NextStatic (s,st)
 
 //
-// SP2C: TransformActor and TransformTile in assembly (WL_SC_A.ASM,
-// SP2_XF.INC), with ny*scale and its division by nx inline. The same results (checked case by
+// SP2C: TransformActor and TransformTile in assembly (WL_SC_A.ASM),
+// with ny*scale and its division by nx inline. The same results (checked case by
 // case against these C functions' arithmetic). They keep every register but
 // AX, as the C functions do.
 //

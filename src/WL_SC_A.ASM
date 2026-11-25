@@ -233,7 +233,7 @@ _ScaleLine:
 	T20SCALELINE
 
 
-%include "SP2_SC.INC"				; SP2A: T21A's routine, reworked
+%include "SP4_DR.INC"				; SP4E: the drawing in the scalers' segment
 
 
 ;=============================================================================================
@@ -480,4 +480,4 @@ sp3scale:
 	call	far SP3ScaleShapeC_
 	ret
 
-%include "SP2_XF.INC"				; SP2C: the sprite transforms
+%include "SP4_XF.INC"				; SP4A: SP2C's transforms in registers

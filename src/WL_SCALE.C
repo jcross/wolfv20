@@ -67,6 +67,7 @@ static unsigned BuildS2SpriteCode (int height, byte far *code, t_compscale far *
 #define WALLBLOCKS	4
 memptr		wallscalers[WALLBLOCKS];	// T02/T03: the wall scalers, code only, locked blocks of up to 64K
 static void SetupWallScalers (int maxscaleheight);
+#include "SP4SCALE.H"
 //===========================================================================
 
 /*
@@ -106,7 +107,7 @@ void SetupScaling (int maxscaleheight)
 //
 // free up old scalers
 //
-	for (i=1;i<MAXSCALEHEIGHT;i++)
+	SP4FREE for (i=1;i<MAXSCALEHEIGHT;i++)
 	{
 		if (scaledirectory[i])
 			MM_FreePtr (&scaledirectory[i]);
@@ -123,7 +124,7 @@ void SetupScaling (int maxscaleheight)
 	stepbytwo = viewheight/2;	// save space by double stepping
 	MM_GetPtr (&work,20000);
 
-	for (i=1;i<=maxscaleheight;i++)
+	SP4BUILD for (i=1;i<=maxscaleheight;i++)
 	{
 		BuildCompScale (i*2,&scaledirectory[i]);
 		if (i>=stepbytwo)
@@ -137,7 +138,7 @@ void SetupScaling (int maxscaleheight)
 	MM_SortMem ();
 	for (i=1;i<=maxscaleheight;i++)
 	{
-		MM_SetLock (&scaledirectory[i],true);
+		SP4NOLOCK MM_SetLock (&scaledirectory[i],true);
 		fullscalefarcall[i] = (unsigned)scaledirectory[i];
 		fullscalefarcall[i] <<=16;
 		// walls enter at the prologue (DI to the first row in view), before codeofs[0]
@@ -446,7 +447,7 @@ static unsigned BuildS2SpriteCode (int height, byte far *code, t_compscale far *
 				w->codeofs[src] = base+pos;
 	}
 
-	EMIT(OP_RETF);								// retf
+	SP4HEIGHT EMIT(OP_RETF);								// retf
 	return pos;
 }
 

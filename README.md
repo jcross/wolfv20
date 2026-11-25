@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **Speed-up round 5: raycaster, sprites and game logic again (exact)**. The release builds,
+> This revision is one stage of the repository's history: **Speed-up round 6: sprites drawn in the scalers' segment, plane fills, the music timer (exact)**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -75,6 +75,7 @@ name the techniques; the source's comments use them.
 4. **Round 3**: the raycaster, second round (R2: records in place, wall hits in assembly, CalcHeight cached per face, doorways filled, T42B); wall scalers with SS on the screen, sprite texels with `lodsb` (S2); hot C of the game logic in assembly (T41); wall and sprite pages in conventional memory (T60, T60S); no retrace wait before a palette load (T44).
 5. **Round 4**: an edge walk predicts where a wall face ends (R3); the sprite routine reworked, the transforms in assembly, small sprites drawn by their columns (SP2).
 6. **Round 5**: new wall posts and their heights in place (R4); the actor scan, the draw order and the draws in assembly (SP3); the actor loop, PM_GetPage's hit, the sound interrupt, the doors and CheckLine leaner (LG).
+7. **Round 6**: the sprite drawing inside the scalers' own code segment (SP4); predictions per wall variant and whole planes filled at once (R5); the actor walk, DoActor and PM_GetPage again (LG2); a music timer that interrupts only when something is due (T53, T53S).
 
 ## Building
 
@@ -99,8 +100,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-f278e41e85a877fccb20e1df7bf3e74a867a88fb708c1db5cbe37e10485f4029  WOLFV20.EXE
-70e54f86a5e047325f8fe9859c5f86541a34ec97f127edaf2a706c1f42bf528a  SPEARV20.EXE
+d8cd8f4b72de2de43ef61c5fe4ff9fbdc82b288841cc3a93db31ab9e7c4d8129  WOLFV20.EXE
+f391fb2ff9b6f134ba1b3e16af576b3c663e47ea3787f44ed0e7917b5b11a0c5  SPEARV20.EXE
 ```
 
 ## Credits and license

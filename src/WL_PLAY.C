@@ -468,6 +468,27 @@ void PollJoystickMove (void)
 ===================
 */
 
+/*
+	LG2D: PollControls' memcpy of buttonstate to buttonheld and memset
+	of buttonstate (16 bytes each, every frame: far calls to the runtime's memcpy_ and
+	memset_, about 340 and 270 clocks) as REP MOVSW and REP STOSW of 8 words: the same bytes.
+	DS is DGROUP and the direction flag is clear (Watcom's convention), as the runtime assumes.
+*/
+typedef char LG2Btn[(sizeof(buttonstate) == 16 && sizeof(buttonheld) == 16) ? 1 : -1];
+
+void LG2Buttons (void);
+#pragma aux LG2Buttons =					\
+	"push ds"								\
+	"pop es"								\
+	"mov si,offset buttonstate"				\
+	"mov di,offset buttonheld"				\
+	"mov cx,8"								\
+	"rep movsw"								\
+	"mov di,offset buttonstate"				\
+	"mov cx,8"								\
+	"xor ax,ax"								\
+	"rep stosw"								\
+	modify exact [ax cx si di es];
 
 void PollControls (void)
 {
@@ -513,8 +534,7 @@ void PollControls (void)
 
 	controlx = 0;
 	controly = 0;
-	memcpy (buttonheld,buttonstate,sizeof(buttonstate));
-	memset (buttonstate,0,sizeof(buttonstate));
+	LG2Buttons ();			// LG2D: the same 16 bytes copied, then cleared (above)
 
 	if (demoplayback)
 	{
@@ -1297,7 +1317,6 @@ void FinishPaletteShifts (void)
 */
 void DoActor (objtype *ob)
 {
-	void (*think)(objtype *);
 
 	if (!ob->active && !areabyplayer[ob->areanumber])
 		return;
@@ -1311,10 +1330,9 @@ void DoActor (objtype *ob)
 
 	if (!ob->ticcount)
 	{
-		think =	ob->state->think;
-		if (think)
+		if (ob->state->think)
 		{
-			think (ob);
+			ob->state->think (ob);
 			if (!ob->state)
 			{
 				RemoveObj (ob);
@@ -1338,10 +1356,9 @@ void DoActor (objtype *ob)
 	ob->ticcount-=tics;
 	while ( ob->ticcount <= 0)
 	{
-		think = ob->state->action;			// end of state action
-		if (think)
+		if (ob->state->action)				// end of state action
 		{
-			think (ob);
+			ob->state->action (ob);
 			if (!ob->state)
 			{
 				RemoveObj (ob);
@@ -1370,10 +1387,9 @@ think:
 	//
 	// think
 	//
-	think =	ob->state->think;
-	if (think)
+	if (ob->state->think)
 	{
-		think (ob);
+		ob->state->think (ob);
 		if (!ob->state)
 		{
 			RemoveObj (ob);
@@ -1439,6 +1455,63 @@ objtype *LGNextActor (objtype *ob);
 "lgdone:"										\
 	parm [bx] value [bx] modify exact [bx dx si];
 
+/*
+	LG2A: LGNextActor, and the walk also passes over the actors for which
+	DoActor would store nothing and call nothing: FL_NEVERMARK or FL_NONMARK set, ticcount 0,
+	state->think NULL (a corpse's last state, among others), and FL_NEVERMARK, or FL_NONMARK
+	with actorat[tilex][tiley] already taken. DoActor's path for such an actor: the active/area
+	test passes; actorat is not cleared (one of the two flags is set); ticcount is 0 and there
+	is no think to call; then FL_NEVERMARK returns, or FL_NONMARK with the tile taken returns.
+	It only reads memory, so skipping the call is exact. Every other actor gets DoActor, as
+	before. The tests run where DoActor would have run (after the DoActor of the actor before
+	it), on the same memory. About 6.7 of demo 0's 15.2 DoActor calls a frame are such corpses.
+	Offsets (WL_DEF.H, -zp2): ticcount 2, state 6, flags 8, tilex 18h, tiley 1Ah; statetype:
+	think 6 (a far pointer); actorat[x][y] is the word at (x * 64 + y) * 2. LG2Offsets checks them.
+*/
+typedef char LG2Offsets[(offsetof(objtype,ticcount) == 2 && offsetof(objtype,state) == 6
+	&& offsetof(objtype,flags) == 8 && offsetof(objtype,tilex) == 0x18
+	&& offsetof(objtype,tiley) == 0x1a && offsetof(statetype,think) == 6
+	&& sizeof(((statetype *)0)->think) == 4 && sizeof(actorat[0][0]) == 2
+	&& sizeof(actorat[0]) == 128 && FL_NEVERMARK == 4 && FL_NONMARK == 0x80) ? 1 : -1];
+
+objtype *LG2NextActor (objtype *ob);
+#pragma aux LG2NextActor =					\
+	"test bx,bx"							\
+	"jz lg2done"							\
+	"xor dx,dx"								\
+"lg2walk:"									\
+	"cmp word ptr [bx],0"					\
+	"jne lg2act"							\
+	"mov dl,byte ptr [bx+1ch]"				\
+	"mov si,dx"								\
+	"add si,si"								\
+	"cmp word ptr areabyplayer[si],0"		\
+	"jne lg2act"							\
+"lg2next:"									\
+	"mov bx,word ptr [bx+38h]"				\
+	"test bx,bx"							\
+	"jnz lg2walk"							\
+	"jmp lg2done"							\
+"lg2act:"									\
+	"test byte ptr [bx+8],84h"				\
+	"je lg2done"							\
+	"cmp word ptr [bx+2],0"					\
+	"jne lg2done"							\
+	"mov si,word ptr [bx+6]"				\
+	"mov ax,word ptr [si+6]"				\
+	"or ax,word ptr [si+8]"					\
+	"jne lg2done"							\
+	"test byte ptr [bx+8],4"				\
+	"jne lg2next"							\
+	"mov si,word ptr [bx+18h]"				\
+	"shl si,7"								\
+	"add si,word ptr [bx+1ah]"				\
+	"add si,word ptr [bx+1ah]"				\
+	"cmp word ptr actorat[si],0"			\
+	"jne lg2next"							\
+"lg2done:"									\
+	parm [bx] value [bx] modify exact [ax bx dx si];
+
 
 
 void PlayLoop (void)
@@ -1489,7 +1562,8 @@ void PlayLoop (void)
 		{
 			objtype	*ob;
 
-			for (ob = LGNextActor (player);ob;ob = LGNextActor (ob->next))
+			// LG2A: and over the actors DoActor would leave untouched (LG2NextActor, above)
+			for (ob = LG2NextActor (player);ob;ob = LG2NextActor (ob->next))
 				DoActor (ob);
 			obj = NULL;
 		}

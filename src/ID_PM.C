@@ -1272,48 +1272,53 @@ if (!PMPages[pagenum].offset)	// JDC: sparse page
 //	it, as t60limit is at most PMSoundStart (T60_Reset), which is below ChunksInFile.
 //	LGT60Hit keeps AX (the page number, for the full path) and returns in BX (0: no hit).
 //
-memptr LGT60Hit(int pagenum);
-#pragma aux LGT60Hit =						\
-	"xor bx,bx"								\
-	"cmp ax,word ptr t60limit"				\
-	"jae lgdone"							\
-	"mov bx,seg t60blk"						\
-	"mov es,bx"								\
-	"mov bx,ax"								\
-	"mov bl,byte ptr es:t60blk[bx]"			\
-	"xor bh,bh"								\
-	"add bx,bx"								\
-	"jz lgdone"								\
-	"mov bx,word ptr MainMemPages-2[bx]"	\
-"lgdone:"									\
-	parm [ax] value [bx] modify exact [bx es];
+//
+//	LG2C: LGB's front end as a naked function. A T60 hit saves BX
+//	only (no DX, no copies of AX and the result) and returns; anything else jumps (not
+//	calls) into the full lookup, LG2GetPageSlow, a far function that returns to
+//	PM_GetPage's caller. The full lookup no longer makes the T60 test again: the front end
+//	has just made it, it stores nothing and nothing runs in between, so its answer (a miss)
+//	is the same. The ChunksInFile check then comes after the T60 test instead of before it:
+//	a page that fails it cannot be a T60 hit (t60limit <= PMSoundStart < ChunksInFile), so
+//	it still quits, and every other page takes the same path as before.
+//
+static memptr __far LG2GetPageSlow(int pagenum);
 
-static memptr LGGetPageSlow(int pagenum);
-memptr
+memptr __declspec(naked)
 PM_GetPage(int pagenum)
 {
-	memptr	result;
-
-	if ((result = LGT60Hit(pagenum)) != 0)
-	{
-		return(result);
+	__asm {
+		cmp		ax,word ptr t60limit
+		jae		lg2miss
+		push	bx
+		mov		bx,seg t60blk
+		mov		es,bx
+		mov		bx,ax
+		mov		bl,byte ptr es:t60blk[bx]
+		xor		bh,bh
+		add		bx,bx
+		jz		lg2miss1
+		mov		bx,word ptr MainMemPages-2[bx]
+		test	bx,bx
+		jz		lg2miss1
+		mov		ax,bx
+		pop		bx
+		retf
+	lg2miss1:
+		pop		bx
+	lg2miss:
+		jmp		LG2GetPageSlow
 	}
-	return(LGGetPageSlow(pagenum));
 }
 
-static memptr
-LGGetPageSlow(int pagenum)
+static memptr __far
+LG2GetPageSlow(int pagenum)
 {
 	memptr	result;
 
 	if (pagenum >= ChunksInFile)
 		Quit("PM_GetPage: Invalid page request");
 
-	if ((unsigned)pagenum < t60limit && t60blk[pagenum]
-	&&	(result = MainMemPages[t60blk[pagenum] - 1]) != 0)
-	{
-		return(result);
-	}
 
 #if 0	// for debugging
 asm	mov	dx,STATUS_REGISTER_1

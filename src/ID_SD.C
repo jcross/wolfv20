@@ -96,7 +96,20 @@ extern	void __interrupt __far	SDL_t0SlowAsmService(void);
 // (far data: DGROUP is full)
 extern	void __interrupt __far	LGt0FastNoSS(void);
 #pragma aux LGt0FastNoSS "_*";
-static	isr_t	__far	lgISR;
+// T53: with AdLib music the PIT runs in mode 2 on the 700 Hz grid and
+// interrupts only at the ticks where something is due (ID_SD_A.ASM, T53t0); T53Start programs
+// it and arms the ISR's state (in the code segment), with interrupts off
+extern	void __interrupt __far	T53t0(void);
+#pragma aux T53t0 "_*";
+extern	void __cdecl	T53Start(word biosticks);
+// T53Sync: the ISR's lazy music and BIOS counters up to date as of its last interrupt (again:
+// and again at the next one); T53Stop: the same, and TimerCount, before leaving T53's mode
+extern	void __cdecl	T53Sync(int again);
+extern	void __cdecl	T53Stop(void);	extern byte __far t53off;	// LG2: T53t0 sets t53off (code segment) when the IRR read is unusable; then id's 700 Hz ISR
+// T53S: every sound off, 70 Hz instead of 140 (ID_SD_A.ASM, T53St0)
+extern	void __interrupt __far	T53St0(void);
+#pragma aux T53St0 "_*";
+static	isr_t	__far	t53ISR;		// the ISR SDL_SetTimerSpeed installed (far data: DGROUP is full)
 
 // Variables marked volatile below are written by the timer ISRs (ID_SD_A.ASM,
 // SDL_DigitizedDone, SDL_SBService) and read by the game, or the reverse.
@@ -257,6 +270,9 @@ SDL_SetTimerSpeed(void)
 	word	rate;
 	isr_t	isr;
 
+	// T53: AdLib music (with no Sound Source) runs T53t0, the PIT on the 700 Hz grid interrupting
+	// only where something is due. T53S: every sound off runs T53St0 at 70 Hz. The other modes
+	// are id's (LGC's), at id's rates.
 	if ((DigiMode == sds_PC) && DigiPlaying)
 	{
 		rate = TickBase * 100;
@@ -270,10 +286,15 @@ SDL_SetTimerSpeed(void)
 	{
 		rate = TickBase * 10;
 		isr = SDL_t0FastAsmService;
-		// LGC: ssSample is set only in sds_SoundSource (SDL_SSPlaySample) and cleared by
-		// SD_StopDigitized before SD_SetDigiDevice changes DigiMode, which then calls here
 		if (DigiMode != sds_SoundSource)
 			isr = LGt0FastNoSS;
+		if ((MusicMode == smm_AdLib) && (DigiMode != sds_SoundSource) && !t53off)
+			isr = T53t0;
+	}
+	else if ((SoundMode == sdm_Off) && (DigiMode != sds_PC) && (DigiMode != sds_SoundSource))
+	{
+		rate = TickBase;
+		isr = T53St0;
 	}
 	else
 	{
@@ -281,19 +302,37 @@ SDL_SetTimerSpeed(void)
 		isr = SDL_t0SlowAsmService;
 	}
 
-	if (rate != TimerRate)
+	if ((rate != TimerRate) || (isr != t53ISR))
 	{
+		unsigned	flags = SDL_PushfCli();
+		isr_t		old = t53ISR;
+
+		if ((old == T53t0) && (isr != T53t0))
+			T53Stop();
 		setvect(8,isr);
-		SDL_SetIntsPerSec(rate);
-		TimerRate = rate;
-		lgISR = isr;
-	}
-	// LGC: the two 700 Hz ISRs share their state, so a change between them at the same rate
-	// swaps the vector only (the PIT goes on counting as before)
-	else if (isr != lgISR)
-	{
-		setvect(8,isr);
-		lgISR = isr;
+		if (isr == T53t0)
+		{
+			// mode 2 on the 700 Hz grid; TimerCount carries (the BIOS clock) in that many ticks
+			TimerDivisor = 1192030 / (TickBase * 10);
+			T53Start((word)((0x10000L - (word)TimerCount + (1192030 / (TickBase * 10)) - 1)
+				/ (1192030 / (TickBase * 10))));
+			TimerRate = rate;
+		}
+		else
+		if (isr == T53St0)
+		{
+			// two of id's 140 Hz periods (2 x 8514, not 1192030 / 70 = 17029): TimeCount's rate
+			SDL_SetTimer0((1192030 / (TickBase * 2)) * 2);
+			TimerRate = rate;
+		}
+		else
+		if (rate != TimerRate
+			|| (old == T53t0)
+		)
+			SDL_SetIntsPerSec(rate);	// (LGC: between its two 700 Hz ISRs, the vector only)
+		t53ISR = isr;
+		SDL_Popf(flags);
+		(void)old;
 	}
 }
 
@@ -2325,7 +2364,13 @@ SD_WaitSoundDone(void)
 void
 SD_MusicOn(void)
 {
-	sqActive = true;
+	// T53: 2 = just started (or resumed); T53t0 starts the sequencer at its next interrupt
+	// (it sets 1), whose schedule then knows the song. id's ISRs read any non-zero as active.
+	unsigned	flags = SDL_PushfCli();
+
+	T53Sync(1);
+	sqActive = (boolean)2;
+	SDL_Popf(flags);
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -2348,7 +2393,14 @@ SD_MusicOff(void)
 			alOut(alFreqH + i + 1,0);
 		break;
 	}
-	sqActive = false;
+	{
+		// T53: the ISR's lazy music counter up to date before the sequencer stops counting
+		unsigned	flags = SDL_PushfCli();
+
+		T53Sync(0);
+		sqActive = false;
+		SDL_Popf(flags);
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////

@@ -179,6 +179,7 @@ _AsmRefresh:
 	push	si
 	push	di
 	push	bp
+	call	_R5EPatch					; R5E: this frame's bufferofs and maxscaleshl2 into ScalePost
 
 ;
 ; T09: the rays mark spotvis with this frame's stamp: patch the immediate byte of the two marks
@@ -188,10 +189,13 @@ _AsmRefresh:
 	mov	[cs:markv+4],al
 	mov	[cs:markh+4],al
 
-	mov	word [cs:t06qhi],0			; no quadrant yet: the first cast sets one up
+	mov	word [cs:..@r5cqhi+2],0		; no quadrant yet: the first cast sets one up
+	mov	ax,[_midangle]
+	mov	[cs:..@r5cma+1],ax			; R5C: castray's midangle
 	mov	word [cs:r3pend],0ffffh		; no face end predicted yet
 	mov	word [cs:r3sfirst],0ffffh	; no face start found yet
 	mov	word [cs:r3fface],0ffffh	; no face set up yet
+	mov	word [cs:r5plo],0ffffh		; R5P: no stretch yet
 ;
 ; R4C: the edge walk's K per wall variant for this frame (r3face's, without its per-call angle
 ; normalisation): K = 4 * ((S ? -m : m) + C), m = midangle normalised as the angle of a column in
@@ -218,6 +222,8 @@ _AsmRefresh:
 	add	ax,%4
 	shl	ax,2
 	mov	[cs:r4Ktab+2*%1],ax
+	mov	[cs:r5pK%1+1],ax			; R5A: the variant's prediction code
+	mov	[cs:r5pKb%1+2],ax			; R5P: and its strip cap
 %endmacro
 	R4KV	0, bx, 0, 0
 	R4KV	1, dx, 1, DEG180-1
@@ -239,6 +245,14 @@ _AsmRefresh:
 	mov	[cs:fill_h1_b+1],ax
 	mov	[cs:fill_h2_b+2],cx
 	mov	[cs:fill_h3_b+1],cx
+	mov	[cs:fill_ph0_pl+1],ax		; R5P: the plane fills' base (h0 h3 add/adc, h1 h2 mov/mov)
+	mov	[cs:fill_ph1_pl+1],ax
+	mov	[cs:fill_ph2_pl+1],ax
+	mov	[cs:fill_ph3_pl+1],ax
+	mov	[cs:fill_ph0_ph+2],dx
+	mov	[cs:fill_ph1_ph+1],dx
+	mov	[cs:fill_ph2_ph+1],dx
+	mov	[cs:fill_ph3_ph+2],dx
 %assign q 0
 %rep 4
 	mov	[cs:fill_hd %+ q %+ _b+2],ax
@@ -253,6 +267,14 @@ _AsmRefresh:
 	mov	[cs:fill_v1_b+2],cx
 	mov	[cs:fill_v2_b+1],cx
 	mov	[cs:fill_v3_b+2],ax
+	mov	[cs:fill_pv0_pl+1],ax		; R5P: v0 v1 mov/mov, v2 v3 add/adc
+	mov	[cs:fill_pv1_pl+1],ax
+	mov	[cs:fill_pv2_pl+1],ax
+	mov	[cs:fill_pv3_pl+1],ax
+	mov	[cs:fill_pv0_ph+1],dx
+	mov	[cs:fill_pv1_ph+1],dx
+	mov	[cs:fill_pv2_ph+2],dx
+	mov	[cs:fill_pv3_ph+2],dx
 %assign q 0
 %rep 4
 	mov	[cs:fill_vd %+ q %+ _b+2],ax
@@ -319,20 +341,35 @@ _AsmRefresh:
 %endmacro
 	R4AOPS	_viewsin+3, fill_v2, fill_v3, fill_v0, fill_v1
 	R4AOPS	_viewcos+3, fill_h0, fill_h3, fill_h1, fill_h2
+	R4AOPS	_viewsin+3, fill_pv2, fill_pv3, fill_pv0, fill_pv1
+	R4AOPS	_viewcos+3, fill_ph0, fill_ph3, fill_ph1, fill_ph2
 	mov	ax,[_viewsin]
 	mov	[cs:fill_v0_f+1],ax
 	mov	[cs:fill_v1_f+1],ax
 	mov	[cs:fill_v2_f+1],ax
 	mov	[cs:fill_v3_f+1],ax
+	mov	[cs:fill_pv0_f+1],ax
+	mov	[cs:fill_pv1_f+1],ax
+	mov	[cs:fill_pv2_f+1],ax
+	mov	[cs:fill_pv3_f+1],ax
 	mov	ax,[_viewcos]
 	mov	[cs:fill_h0_f+1],ax
 	mov	[cs:fill_h1_f+1],ax
 	mov	[cs:fill_h2_f+1],ax
 	mov	[cs:fill_h3_f+1],ax
+	mov	[cs:fill_ph0_f+1],ax
+	mov	[cs:fill_ph1_f+1],ax
+	mov	[cs:fill_ph2_f+1],ax
+	mov	[cs:fill_ph3_f+1],ax
 	mov	ax,0ffffh
 %assign q 0
 %rep 8
 	mov	[cs:r4tag+2*q],ax
+%assign q q+1
+%endrep
+%assign q 16
+%rep 8
+	mov	[cs:r4tag+2*q],ax			; (the plane variants)
 %assign q q+1
 %endrep
 	mov	bx,r2stack
@@ -372,7 +409,7 @@ _AsmRefresh:
 	jbe	.emittop					; no gap
 	mov	cx,[cs:bx+REC_FACE]
 	cmp	cx,[cs:r2loface]
-	jne	.mid
+	jne	.r5pt						; R5P: another face: perhaps another tile of lo's plane
 	test	ch,FACE_TAINT>>8
 	jnz	.mid						; both tainted: not fill ends
 	mov	cx,[cs:bx+REC_DOOR]
@@ -385,6 +422,85 @@ _AsmRefresh:
 	mov	[cs:r2sp],bx				; pop
 	call	emitlo
 	jmp	.stack
+;
+; R5P: a plane fill. Top (BX, column AX, face CX) and lo hit one plane (the same side, quadrant and
+; X or Y) in two tiles of the solid stretch r3pred found for lo, both untainted walls that passed the
+; same door (or none), and |I_top - I_lo| - F_H < 65536, F_H the larger of their steps along the
+; plane (top's when S). Then every ray between visits only tiles lo or top visits and hits the
+; plane between them (the strip argument): fill lo+1 .. top-1, the tile
+; tracked per column (FILLP)
+;
+.r5pt:
+	mov	dx,[cs:r2lo]
+	cmp	dx,[cs:r5plo]
+	jne	.mid						; no stretch for this lo
+	test	ch,FACE_TAINT>>8
+	jnz	.mid
+	cmp	byte [cs:bx+REC_KIND],1
+	ja	.mid						; not a wall
+	mov	dx,cx
+	xor	dx,[cs:r2loface]
+	test	dh,70h
+	jnz	.mid						; another side or quadrant
+	mov	si,cx
+	test	ch,FACE_H>>8
+	jnz	.r5ph
+	test	dx,0fc0h
+	jnz	.mid						; another X
+	and	si,63						; top's Y
+	jmp	short .r5pr
+.r5ph:
+	test	dl,3fh
+	jnz	.mid						; another Y
+	and	si,0fffh
+	shr	si,6						; top's X
+.r5pr:
+	cmp	si,[cs:r5rmin]
+	jb	.mid
+	cmp	si,[cs:r5rmax]
+	ja	.mid						; not in the stretch
+	mov	dx,[cs:bx+REC_DOOR]
+	cmp	dx,[cs:r2lodoor]
+	jne	.mid						; not the same door passed the same way
+	mov	si,[cs:bx+REC_INT]
+	mov	di,[cs:bx+REC_INT+2]
+	sub	si,[cs:r5loint]
+	sbb	di,[cs:r5loint+2]
+	jns	.r5pa
+	neg	di
+	neg	si
+	sbb	di,0						; |I_top - I_lo|
+.r5pa:
+	cmp	byte [cs:r5pS],0
+	je	.r5pl
+	push	bx
+	mov	bx,ax
+	shl	bx,1
+	mov	dx,[_pixelangle+bx]
+	shl	dx,2
+	neg	dx							; (S)
+	mov	bx,[cs:r5pvar]
+	add	dx,[cs:r4Ktab+bx]
+	mov	bx,dx
+	mov	dx,SEG _finetangent
+	mov	es,dx
+	sub	si,[es:bx]
+	sbb	di,[es:bx+2]				; - F_top
+	pop	bx
+	jmp	short .r5pc
+.r5pl:
+	sub	si,[cs:r5flo]
+	sbb	di,[cs:r5flo+2]				; - F_lo
+.r5pc:
+	js	.r5pok
+	jnz	.mid						; >= 65536: a strip between them may have a gap
+.r5pok:
+	mov	byte [cs:r5pflag],1
+	call	fillgap						; lo's plane up to AX (exclusive)
+	mov	byte [cs:r5pflag],0
+	mov	bx,[cs:r2sp]
+	sub	bx,RECSIZE
+	jmp	.emittop
 .mid:
 	call	r3split						; R3A: where top's face starts, or R2F's split
 	mov	bx,[cs:r2sp]				; push its record
@@ -431,6 +547,7 @@ planesplit:
 	test	dl,3fh						; a horizontal face: the same Y
 	jnz	.half
 .plane:
+	jmp	short .half					; R5B: lo's intercept is not kept (R3A: 0 times a frame on demo 0)
 	mov	cx,ax
 	sub	cx,[cs:r2lo]				; CX = top-lo
 	mov	si,[cs:bx+REC_INT]
@@ -510,7 +627,7 @@ r3next:
 .pred:
 	test	dh,FACE_TAINT>>8
 	jnz	.one						; not a fill end: the next column is cast
-	cmp	byte [cs:r2lokind],1
+	cmp	byte [cs:r2stack+REC_KIND],1	; R5B: lo's record is the stack's bottom here
 	ja	.span						; a door: R2's span
 	call	r3pred						; AX = the last column of lo's face's tile
 	cmp	ax,[cs:r2lo]
@@ -789,53 +906,264 @@ r3probe:
 %endmacro
 
 r3pred:
-	mov	ax,[cs:r2lo]
 	mov	cx,[cs:r2loface]
-	call	r3face						; (BP = k, DI = xp)
-	mov	ax,SEG _finetangent
-	mov	es,ax
-	mov	bx,[cs:r3smask]				; (R4C: the search takes K, S and q in registers)
-;
-; X: from base's offset in the tile, D = base - (Y<<16), to the walk's bound on t:
-; s = +1: S: (Y+1)<<16 - base = 2^16 - D (one past the last t in the tile); else Y<<16 - base = -D
-; s = -1: S: base - (Y<<16) + 1 = D + 1; else base - (Y<<16) - 0FFFFh = D - 0FFFFh
-;
-	mov	ax,[cs:r3base]
-	mov	dx,[cs:r3base+2]
-	sub	dx,[cs:r3Y]					; DX:AX = D
-	cmp	word [cs:r3nmask],0
-	jne	.sneg
+	mov	[cs:r3fface],cx				; (R3C)
+	mov	bx,cx
+	shr	bx,11
+	and	bx,0eh						; BX = 2 * the variant (FACE_H*4 + the quadrant)
+	mov	[cs:r3var],bx
+	and	cx,0fffh					; the tile
+	jmp	[cs:r5ptab+bx]
+
+r5ptab:		dw	r5pv0, r5pv1, r5pv2, r5pv3, r5pv4, r5pv5, r5pv6, r5pv7
+
+;----------------------------------------------------------------------------
+; R5P: plane fills. The edge walk predicts the end of lo's plane run, not of
+; lo's tile: R5PSTRETCH finds the solid stretch of the plane from lo's tile in the walk's direction
+; (each next tile a solid wall, not a door or push-wall, with its front tile open; at most R5PMAX
+; tiles), and R5PCAP bounds t at the end so that the driver's strip test is likely to pass. Both
+; only choose the next cast; the driver's test (.r5pt) decides the fill.
+;----------------------------------------------------------------------------
+%define R5PMAX 8
+; R5PSTRETCH v (in R5PV): CX = the tile (kept); out: SI = the along-coordinate of the stretch's last
+; tile; r5plo, r5pvar, r5rmin / r5rmax (the stretch's along-coordinates). Uses AX BX DX
+%macro R5PSTRETCH 1
+%if R5S != R5N
+%assign R5UPD 1						; the walk goes to larger coordinates along the plane
+%else
+%assign R5UPD -1
+%endif
+%if R5H
+%assign R5STEP 64*R5UPD
+%if R5Q < 2
+%assign R5FR 1						; the tile in front: y+1 (ys = -1)
+%else
+%assign R5FR -1
+%endif
+%else
+%assign R5STEP R5UPD
+%if R5Q == 1 || R5Q == 2
+%assign R5FR 64						; x+1 (xs = -1)
+%else
+%assign R5FR -64
+%endif
+%endif
+	mov	bx,cx
+	mov	dl,R5PMAX
+%%s:
+	mov	al,[_tilemap+bx+R5STEP]		; the next tile of the plane in the walk's direction:
+	or	al,al
+	jz	%%e							; a solid wall (not empty,
+	js	%%e							; not a door or a push-wall)
+	cmp	byte [_tilemap+bx+R5STEP+R5FR],0
+	jne	%%e							; whose front tile is open
+	add	bx,R5STEP
+	dec	dl
+	jnz	%%s
+%%e:
+	mov	ax,[cs:r2lo]
+	mov	[cs:r5plo],ax				; the stretch is lo's
+	mov	word [cs:r5pvar],2*%1
+	mov	si,bx
+	mov	ax,cx
+%if R5H
+	shr	si,6						; along a horizontal face: X
+	shr	ax,6
+%else
+	and	si,63						; along a vertical face: Y
+	and	ax,63
+%endif
+%if R5UPD > 0
+	mov	[cs:r5rmin],ax
+	mov	[cs:r5rmax],si
+%else
+	mov	[cs:r5rmin],si
+	mov	[cs:r5rmax],ax
+%endif
+%endmacro
+
+; R5PCAP v (in R5PV): DX:AX = X, the stretch's bound on t; the driver's strip test |I_top - I_lo| -
+; F_H < 65536 as a bound on t at the end, with F_H >= F_lo where the end has the larger F (S):
+; S: t < 65536 + t_lo + F_lo, else t >= t_lo - F_lo - 65535; X = the nearer bound. Also keeps lo's
+; intercept (r5loint, from lo's record: the stack's bottom while r3next runs), F_lo and S for the
+; driver. Uses BX CX, sets ES
+%macro R5PCAP 1
+%if R5H
+%define R5BASE _viewx
+%else
+%define R5BASE _viewy
+%endif
+	push	dx
+	push	ax
+	mov	ax,[cs:r2stack+REC_INT]
+	mov	dx,[cs:r2stack+REC_INT+2]
+	mov	[cs:r5loint],ax
+	mov	[cs:r5loint+2],dx
+%if R5N == 0
+	sub	ax,[R5BASE]
+	sbb	dx,[R5BASE+2]				; t_lo = I_lo - base
+%else
 	neg	dx
 	neg	ax
-	sbb	dx,0						; -D
-	or	bx,bx
-	jz	.x
-	inc	dx							; 2^16 - D
-	jmp	short .x
-.sneg:
-	or	bx,bx
-	jz	.sn0
+	sbb	dx,0
+	add	ax,[R5BASE]
+	adc	dx,[R5BASE+2]				; t_lo = base - I_lo
+%endif
+	mov	bx,[cs:r2lo]
+	shl	bx,1
+	mov	bx,[_pixelangle+bx]
+	shl	bx,2
+%if R5S
+	neg	bx
+%endif
+r5pKb%1:
+	add	bx,strict word 0			; patched per frame (R4KV): K
+%%kb:
+	mov	cx,SEG _finetangent
+	mov	es,cx
+	mov	cx,[es:bx]
+	mov	bx,[es:bx+2]				; BX:CX = F_lo
+	mov	[cs:r5flo],cx
+	mov	[cs:r5flo+2],bx
+%if R5S
+	mov	byte [cs:r5pS],1
+	add	ax,cx
+	adc	dx,bx
+	inc	dx							; 65536 + t_lo + F_lo
+	pop	cx
+	pop	bx							; BX:CX = X
+	cmp	dx,bx
+	jl	%%cap						; (signed) the cap is the nearer bound
+	jg	%%keep
+	cmp	ax,cx
+	jb	%%cap
+%%keep:
+	mov	ax,cx
+	mov	dx,bx
+%%cap:
+%else
+	mov	byte [cs:r5pS],0
+	sub	ax,cx
+	sbb	dx,bx
 	add	ax,1
-	adc	dx,0						; D + 1
-	jmp	short .x
-.sn0:
+	adc	dx,-1						; t_lo - F_lo - 65535
+	pop	cx
+	pop	bx
+	cmp	dx,bx
+	jg	%%cap
+	jl	%%keep
+	cmp	ax,cx
+	ja	%%cap
+%%keep:
+	mov	ax,cx
+	mov	dx,bx
+%%cap:
+%endif
+	times	(%%kb-r5pKb%1)-4 db 0		; add bx,imm16 (81 C3: the imm at +2)
+	times	4-(%%kb-r5pKb%1) db 0
+%endmacro
+
+; R5PV v: variant v's set-up (r3face's, with its S, step sign, side and partial as code) and the
+; walk's bound X (r3pred's), then the tail of its S. CX = the tile. Out: DX:AX = X, BP:DI = P =
+; k:xp, SI = K
+%macro R5PV 1
+%if %1 >= 4
+%assign R5H 1						; a horizontal face
+%else
+%assign R5H 0
+%endif
+%assign R5Q %1 & 3
+%if %1 == 1 || %1 == 3 || %1 == 4 || %1 == 6
+%assign R5S 1						; r3stab: the index runs against the angle
+%else
+%assign R5S 0
+%endif
+%if %1 == 0 || %1 == 1 || %1 == 5 || %1 == 6
+%assign R5N 1						; r3ntab: the step is negative
+%else
+%assign R5N 0
+%endif
+r5pv%1:
+	R5PSTRETCH %1					; R5P: SI = the along-coordinate of the stretch's last tile (keeps CX)
+%if R5H
+	and	cx,63
+%else
+	shr	cx,6
+%endif
+%if R5H
+	mov	bp,cx
+	sub	bp,[_focalty]
+%if R5Q < 2
+	neg	bp							; quadrants 0, 1: ys = -1
+	mov	di,[_ypartialdown]
+	inc	cx							; (the plane: Y+1)
+%else
+	mov	di,[_ypartialup]
+%endif
+	dec	bp
+	mov	[cs:r3plane],cx
+	mov	[cs:r3k],bp
+	mov	[cs:r3xp],di
+	mov	ax,[_viewx]
+	mov	dx,[_viewx+2]
+%else
+	mov	bp,cx
+	sub	bp,[_focaltx]
+%if R5Q == 1 || R5Q == 2
+	neg	bp							; quadrants 1, 2: xs = -1
+	mov	di,[_xpartialdown]
+	inc	cx							; (the plane: X+1)
+%else
+	mov	di,[_xpartialup]
+%endif
+	dec	bp
+	mov	[cs:r3plane],cx
+	mov	[cs:r3k],bp
+	mov	[cs:r3xp],di
+	mov	ax,[_viewy]
+	mov	dx,[_viewy+2]
+%endif
+	sub	dx,si						; DX:AX = D = base - (Y<<16)
+%if R5N == 0
+	neg	dx
+	neg	ax
+	sbb	dx,0						; s = +1: -D
+%if R5S
+	inc	dx							; S: 2^16 - D
+%endif
+%elif R5S
+	add	ax,1
+	adc	dx,0						; s = -1, S: D + 1
+%else
 	sub	ax,0ffffh
-	sbb	dx,0						; D - 0FFFFh
-.x:
+	sbb	dx,0						; s = -1: D - 0FFFFh
+%endif
+	R5PCAP	%1						; R5P: the strip test's bound on t
+r5pK%1:
+	mov	si,strict word 0			; patched per frame (R4KV): the variant's K
+%%end:
+	jmp	r5tail %+ R5S
+	times	(%%end-r5pK%1)-3 db 0
+	times	3-(%%end-r5pK%1) db 0
+%endmacro
+
+; R5TAIL S: r3pred from the bound X on (DX:AX), BP:DI = P, SI = K: q, then R4C's search
+%macro R5TAIL 1
+r5tail%1:
 	or	dx,dx
 	js	.xle
 	jnz	.xpos
 	or	ax,ax
 	jnz	.xpos
 .xle:
-	or	bx,bx						; X <= 0: S: no column past lo (lo is the end);
-	jnz	.retlo
-	xor	ax,ax						; else t >= X always: every column is in (q = 0)
+%if %1
+	mov	ax,[cs:r2lo]				; X <= 0, S: no column past lo (lo is the end)
+	ret
+%else
+	xor	ax,ax						; X <= 0: t >= X always: every column is in (q = 0)
 	xor	bx,bx
 	jmp	short .q
-;
-; q = X*2^16 / P, with P = BP:DI shifted to 16 bits and X*2^16 = DX:AX:CX with it
-;
+%endif
 .xpos:
 	xor	cx,cx
 	or	bp,bp
@@ -867,40 +1195,31 @@ r3pred:
 	mov	ax,0ffffh					; (S: every column in; else: none past lo)
 	mov	bx,ax
 .q:
-;
-; R4C: the last column in, lo .. r3last, by binary lifting (the predicate is monotone in the
-; column, as for the bisection, so the answer is the same): a = lo; for d = 64, 32, .. 1: if a+d
-; <= r3last and a+d is in, a = a+d. Unrolled, one copy per S, with K (DI), q (DX:AX) and the
-; limit (CX) in registers: no patched code.
-;
 	mov	dx,bx						; DX:AX = q
-	mov	di,[cs:r3K]
+	mov	bx,SEG _finetangent
+	mov	es,bx
+	mov	di,si						; DI = K
 	mov	bp,[cs:r2lo]
 	shl	bp,1						; BP = 2*a
 	mov	cx,[cs:r3last]
 	shl	cx,1
-	cmp	word [cs:r3smask],0
-	jne	.r4s
 %assign d 64
 %rep 7
-	R4STEP	0, d
+	R4STEP	%1, d
 %assign d d/2
 %endrep
 	mov	ax,bp
 	shr	ax,1
 	ret
-.r4s:
-%assign d 64
-%rep 7
-	R4STEP	1, d
-%assign d d/2
+%endmacro
+
+%assign v 0
+%rep 8
+	R5PV	v
+%assign v v+1
 %endrep
-	mov	ax,bp
-	shr	ax,1
-	ret
-.retlo:
-	mov	ax,[cs:r2lo]
-	ret
+	R5TAIL	0
+	R5TAIL	1
 
 ;
 ; r3start: BX = the top record (an untainted wall), AX = its column: AX = the first column,
@@ -995,14 +1314,15 @@ emitlo:
 	mov	[cs:r2lodoor],cx
 	mov	cx,[cs:bx+REC_FACE]
 	mov	[cs:r2loface],cx
-	mov	dx,[cs:bx+REC_INT]
-	mov	[cs:r2loint],dx
-	mov	dx,[cs:bx+REC_INT+2]
-	mov	[cs:r2loint+2],dx
+;
+; R5B: lo's intercept and kind are not copied. The kind is read where it is needed from a record
+; that holds it: r3next runs when the stack is empty, so lo's record is the stack's bottom; a fill
+; is between lo and top on one untainted face, so top's kind is lo's (fillgap copies it). Only
+; R2F's plane split read lo's intercept (R3A reaches it 0 times a frame on demo 0): it halves.
+;
 	mov	si,ax
 	shl	si,1						; SI = 2 * the column (ScalePost keeps it)
 	mov	dl,[cs:bx+REC_KIND]
-	mov	[cs:r2lokind],dl
 	or	dl,dl
 	jz	emitv
 	dec	dl
@@ -1488,6 +1808,8 @@ chdiv:
 ;----------------------------------------------------------------------------
 
 fillgap:
+	mov	dl,[cs:bx+REC_KIND]			; R5B: top's kind is lo's (one untainted face)
+	mov	[cs:r2lokind],dl
 	shl	ax,1
 	mov	[cs:r2end],ax
 	mov	si,[cs:r2lo]
@@ -1507,7 +1829,7 @@ fillgap:
 	mov	di,[cs:r3xp]
 	mov	ax,[cs:r3plane]
 	mov	[cs:r2plane],ax
-	mov	ax,[cs:r3K]
+	mov	ax,[cs:r4Ktab+bx]			; (R5A: r3pred does not store r3K; R4C's K of the variant)
 	jmp	.patch
 .setup:
 ;
@@ -1606,6 +1928,11 @@ fillgap:
 	add	ax,[cs:t05Ctab+bx]
 	shl	ax,2
 .patch:
+	cmp	byte [cs:r5pflag],0
+	je	.r5np
+	call	r5pset						; R5P: a plane fill: the plane variants (16..23)
+	add	bx,32
+.r5np:
 	mov	cx,bx
 	mov	bx,[cs:t05Ktab+bx]			; the variant's loop: patch its finetangent offset
 	mov	[cs:bx],ax
@@ -1622,7 +1949,10 @@ fillgap:
 ; holds another plane's (r4tag, reset every frame). Uses AX CX DX.
 ;
 	cmp	bl,16
-	jae	.r4go						; a door
+	jb	.r4w
+	cmp	bl,32
+	jb	.r4go						; a door (16..30; the plane variants 32.. are walls)
+.r4w:
 	mov	cx,[cs:r2plane]
 	cmp	cx,[cs:r4tag+bx]
 	je	.r4go
@@ -1661,13 +1991,46 @@ t05Ctab:	dw	0, DEG180-1, -DEG180, DEG360-1,  DEG90-1, -DEG90, DEG270-1, -DEG270
 			dw	0, DEG180-1, -DEG180, DEG360-1,  DEG90-1, -DEG90, DEG270-1, -DEG270
 t05Etab:	dw	fill_v0, fill_v1, fill_v2, fill_v3, fill_h0, fill_h1, fill_h2, fill_h3
 			dw	fill_vd0, fill_vd1, fill_vd2, fill_vd3, fill_hd0, fill_hd1, fill_hd2, fill_hd3
+			dw	fill_pv0, fill_pv1, fill_pv2, fill_pv3, fill_ph0, fill_ph1, fill_ph2, fill_ph3
 r2xneg:		dw	0, 1, 1, 0
 t05Ktab:	dw	fill_v0_k+2, fill_v1_k+2, fill_v2_k+2, fill_v3_k+2, fill_h0_k+2, fill_h1_k+2, fill_h2_k+2, fill_h3_k+2
 			dw	fill_vd0_k+2, fill_vd1_k+2, fill_vd2_k+2, fill_vd3_k+2, fill_hd0_k+2, fill_hd1_k+2, fill_hd2_k+2, fill_hd3_k+2
+			dw	fill_pv0_k+2, fill_pv1_k+2, fill_pv2_k+2, fill_pv3_k+2, fill_ph0_k+2, fill_ph1_k+2, fill_ph2_k+2, fill_ph3_k+2
 t05Ntab:	dw	fill_v0_n+2, fill_v1_n+2, fill_v2_n+2, fill_v3_n+2, fill_h0_n+2, fill_h1_n+2, fill_h2_n+2, fill_h3_n+2
 			dw	fill_vd0_n+2, fill_vd1_n+2, fill_vd2_n+2, fill_vd3_n+2, fill_hd0_n+2, fill_hd1_n+2, fill_hd2_n+2, fill_hd3_n+2
+			dw	fill_pv0_n+2, fill_pv1_n+2, fill_pv2_n+2, fill_pv3_n+2, fill_ph0_n+2, fill_ph1_n+2, fill_ph2_n+2, fill_ph3_n+2
 r4Gtab:		dw	fill_v0_g, fill_v1_g, fill_v2_g, fill_v3_g, fill_h0_g, fill_h1_g, fill_h2_g, fill_h3_g
+			dw	0, 0, 0, 0, 0, 0, 0, 0		; (doors)
+			dw	fill_pv0_g, fill_pv1_g, fill_pv2_g, fill_pv3_g, fill_ph0_g, fill_ph1_g, fill_ph2_g, fill_ph3_g
 r4tag:		dw	0, 0, 0, 0, 0, 0, 0, 0		; per wall variant: the plane whose half its code holds
+			dw	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0	; (doors; the plane variants)
+r5Rtab:		dw	fill_pv0_r+2, fill_pv1_r+2, fill_pv2_r+2, fill_pv3_r+2, fill_ph0_r+2, fill_ph1_r+2, fill_ph2_r+2, fill_ph3_r+2
+;
+; r5pset (R5P, fillgap): BX = 2 * lo's variant: the plane fill's tile base (r5pbase: X*64 for a
+; vertical face, Y for a horizontal one), the plane's tile coordinate (r5pX, Hit*'s lastintercept),
+; and the variant's row 0FFFFh (no tile yet: its first column takes Hit*'s test). Keeps AX BX
+;
+r5pset:
+	push	ax
+	push	bx
+	mov	ax,[cs:r2loface]
+	and	ax,0fffh
+	test	bl,8
+	jnz	.h
+	and	ax,0fc0h
+	mov	[cs:r5pbase],ax
+	shr	ax,6
+	jmp	short .x
+.h:
+	and	ax,63
+	mov	[cs:r5pbase],ax
+.x:
+	mov	[cs:r5pX],ax
+	mov	bx,[cs:r5Rtab+bx]
+	mov	word [cs:bx],0ffffh
+	pop	bx
+	pop	ax
+	ret
 
 ;----------------------------------------------------------------------------
 ;----------------------------------------------------------------------------
@@ -1824,6 +2187,9 @@ r3dgy:
 	mov	cx,[es:bx+2]				; hi
 	mov	bx,[es:bx]					; lo
 	jcxz	%%h0						; |step| < 1: no hi products
+	dec	cx
+	jz	%%h1						; R5D: |step| in [1, 2): two products
+	inc	cx
 	mov	ax,cx
 	mul	bp
 	push	ax							; lo16(k*hi)
@@ -1837,6 +2203,22 @@ r3dgy:
 	add	bx,dx
 	adc	cx,0
 	pop	ax
+	mul	bp							; k*lo
+	add	bx,ax
+	adc	cx,dx
+	jmp	short %%t
+;
+; R5D: hi = 1: k*hi = k and hi*xp = xp, so t = (k<<16) + xp + hw(lo*xp) + k*lo (mod 2^32), the
+; same sum with two MUL
+;
+%%h1:
+	mov	ax,bx
+	mul	di							; hw(lo*xp)
+	mov	cx,bp						; lo16(k*hi) = k
+	add	dx,di						; + hi*xp = xp
+	adc	cx,0
+	mov	ax,bx
+	mov	bx,dx
 	mul	bp							; k*lo
 	add	bx,ax
 	adc	cx,dx
@@ -2038,6 +2420,235 @@ r3dgy:
 	FILLR	fill_hd2, 1, 1, 1, 0, 1
 	FILLR	fill_hd3, 1, 0, 0, 0, 1
 
+%macro FILLP 5
+%1:
+	inc	si
+	inc	si
+%1 %+ _n:
+	cmp	si,strict word 0			; patched: 2 * the end (exclusive)
+	jb	%%col
+	ret
+%%col:
+	mov	bx,[_pixelangle+si]
+	shl	bx,2
+%if %3
+	neg	bx
+%endif
+%1 %+ _k:
+	add	bx,strict word 0			; patched: idx4 = S*4*pixelangle + K
+%%kend:
+	mov	cx,[es:bx+2]				; hi
+	mov	bx,[es:bx]					; lo
+	jcxz	%%h0						; |step| < 1: no hi products
+	dec	cx
+	jz	%%h1						; R5D: |step| in [1, 2): two products
+	inc	cx
+	mov	ax,cx
+	mul	bp
+	push	ax							; lo16(k*hi)
+	mov	ax,cx
+	mul	di							; hi*xp
+	pop	cx
+	add	cx,dx
+	xchg	ax,bx					; bx = lo16(hi*xp), ax = lo
+	push	ax
+	mul	di							; hw(lo*xp)
+	add	bx,dx
+	adc	cx,0
+	pop	ax
+	mul	bp							; k*lo
+	add	bx,ax
+	adc	cx,dx
+	jmp	short %%t
+%%h1:
+	mov	ax,bx
+	mul	di							; hw(lo*xp)
+	mov	cx,bp						; lo16(k*hi) = k
+	add	dx,di						; + hi*xp = xp
+	adc	cx,0
+	mov	ax,bx
+	mov	bx,dx
+	mul	bp							; k*lo
+	add	bx,ax
+	adc	cx,dx
+	jmp	short %%t
+%%h0:
+	mov	ax,bx
+	mul	bp							; k*lo
+	mov	cx,dx
+	xchg	ax,bx					; bx = lo16(k*lo), ax = lo
+	mul	di							; hw(lo*xp)
+	add	bx,dx
+	adc	cx,0
+%%t:
+;
+; the intercept in full, DX:AX = B + s*t; CX:BX = t stays
+;
+%if %4 == 0
+	mov	ax,bx
+%1 %+ _pl:
+	add	ax,strict word 0			; patched per frame: B's low word
+%%pl2:
+	mov	dx,cx
+%1 %+ _ph:
+	adc	dx,strict word 0			; and its high word
+%%phend:
+%else
+%1 %+ _pl:
+	mov	ax,strict word 0			; patched per frame: B's low word
+%%pl2:
+	sub	ax,bx
+%1 %+ _ph:
+	mov	dx,strict word 0			; and its high word
+%%phend:
+	sbb	dx,cx
+%endif
+%1 %+ _r:
+	cmp	dx,strict word 0			; patched: the tile (its coordinate along the plane) of the last column
+%%rend:
+	jne	%%tile
+%%tex:
+%if %5
+	not	ax							; 0fc0h - ((I>>4)&0fc0h) = ((~I)>>4)&0fc0h
+%endif
+	shr	ax,4
+	and	ax,0fc0h					; texture
+	cmp	ax,[_postsource]
+	jne	%%new
+	inc	word [_postwidth]			; wide scale
+	mov	ax,[_wallheight+si-2]
+	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
+	jmp	%1
+%%new:
+	push	ax							; the texture
+	mov	ax,bx
+%1 %+ _f:
+	mov	bx,strict word 0			; patched per frame: viewsin's (V) / viewcos's (H) fraction
+%%fend:
+	mul	bx							; fraction*fraction
+	mov	ax,cx
+	mov	cx,dx
+	mul	bx							; units*fraction
+	add	ax,cx
+	adc	dx,0						; DX:AX = |t * fraction|
+%1 %+ _g:
+	mov	bx,strict word 0			; patched per fill: the face's half of nx (gxt / gyt)
+%%g2:
+	mov	cx,strict word 0
+%1 %+ _s:
+	sub	bx,ax						; patched per frame: sub/sbb or add/adc
+%%s2:
+	sbb	cx,dx
+%%send:
+%if %2
+	neg	cx
+	neg	bx
+	sbb	cx,0						; nx = gxt - gyt
+%endif
+	call	chdiv
+	mov	[_wallheight+si],ax
+	push	di
+	call	_ScalePost					; near (T08): keeps SI BP
+	pop	di
+	pop	ax							; the texture
+	mov	[_postsource],ax
+	mov	word [_postwidth],R2NEWW	; (LOWDETAIL: NEWPOSTW)
+	mov	ax,si
+	shr	ax,1
+	mov	[_postx],ax
+	mov	ax,SEG _finetangent			; ScalePost changed ES
+	mov	es,ax
+	jmp	%1
+;
+; another tile than the last column's (DX its coordinate along the plane, AX the intercept's low
+; word): its face and tilehit, then Hit*'s test
+;
+%%tile:
+	mov	[cs:(%1 %+ _r)+2],dx		; this column's tile
+	push	bx
+	mov	bx,dx
+%if %2
+	shl	bx,6						; a horizontal face: the spot is X*64 + Y
+%endif
+	add	bx,[cs:r5pbase]
+	mov	dx,[cs:r2loface]
+	and	dx,0f000h
+	or	dx,bx
+	mov	[cs:r5pface],dx				; the tile's face
+	mov	dl,[_tilemap+bx]
+	xor	dh,dh						; its tilehit
+	pop	bx
+	cmp	dx,[_lasttilehit]
+	jne	%%pnew
+%if %2
+	cmp	word [_lastside],0			; (lastside: 0 horizontal)
+%else
+	cmp	word [_lastside],1			; (1 vertical)
+%endif
+	jne	%%pnew
+	push	dx
+	mov	dx,[cs:r5pX]
+	cmp	dx,[_lastintercept]			; (only ever xtile or ytile: the high word is 0)
+	pop	dx
+	jne	%%pnew
+	jmp	%%tex						; the same wall: Hit*'s same-wall branch goes on
+%%pnew:
+	mov	[cs:r5prec+REC_TILEHIT],dl
+	mov	[cs:r5prec+REC_INT],ax
+	mov	dx,[cs:(%1 %+ _r)+2]
+	mov	[cs:r5prec+REC_INT+2],dx
+	mov	cx,[cs:r5pface]
+	mov	[cs:r5prec+REC_FACE],cx
+	mov	byte [cs:r5prec+REC_KIND],%2
+	push	si
+	push	di
+	push	bp
+	mov	bx,r5prec
+	call	emitc						; R4B: Hit*'s new-wall branch (CX = the face, SI = 2 * column)
+	pop	bp
+	pop	di
+	pop	si
+	mov	ax,SEG _finetangent			; (ScalePost and PM_GetPage change ES)
+	mov	es,ax
+	jmp	%1
+	; the patched sites: cmp si,imm16 (+2), add bx,imm16 (+2), B: add ax / mov ax,imm16 (+1) and adc dx
+	; (+2) / mov dx (+1), cmp dx,imm16 (+2), R4A's sites as FILLR's
+	times	(%%col-(%1 %+ _n))-7 db 0
+	times	7-(%%col-(%1 %+ _n)) db 0
+	times	(%%kend-(%1 %+ _k))-4 db 0
+	times	4-(%%kend-(%1 %+ _k)) db 0
+	times	(%%pl2-(%1 %+ _pl))-3 db 0
+	times	3-(%%pl2-(%1 %+ _pl)) db 0
+%if %4 == 0
+	times	(%%phend-(%1 %+ _ph))-4 db 0
+	times	4-(%%phend-(%1 %+ _ph)) db 0
+%else
+	times	(%%phend-(%1 %+ _ph))-3 db 0
+	times	3-(%%phend-(%1 %+ _ph)) db 0
+%endif
+	times	(%%rend-(%1 %+ _r))-4 db 0
+	times	4-(%%rend-(%1 %+ _r)) db 0
+	times	(%%fend-(%1 %+ _f))-3 db 0
+	times	3-(%%fend-(%1 %+ _f)) db 0
+	times	(%%g2-(%1 %+ _g))-3 db 0
+	times	3-(%%g2-(%1 %+ _g)) db 0
+	times	((%1 %+ _s)-%%g2)-3 db 0
+	times	3-((%1 %+ _s)-%%g2) db 0
+	times	(%%s2-(%1 %+ _s))-2 db 0
+	times	2-(%%s2-(%1 %+ _s)) db 0
+	times	(%%send-%%s2)-2 db 0
+	times	2-(%%send-%%s2) db 0
+%endmacro
+
+	FILLP	fill_pv0, 0, 0, 1, 0
+	FILLP	fill_pv1, 0, 1, 1, 1
+	FILLP	fill_pv2, 0, 0, 0, 1
+	FILLP	fill_pv3, 0, 1, 0, 0
+	FILLP	fill_ph0, 1, 1, 0, 0
+	FILLP	fill_ph1, 1, 0, 1, 0
+	FILLP	fill_ph2, 1, 1, 1, 1
+	FILLP	fill_ph3, 1, 0, 0, 1
+
 ;----------------------------------------------------------------------------
 
 ;----------------------------------------------------------------------------
@@ -2048,15 +2659,23 @@ r3dgy:
 ;----------------------------------------------------------------------------
 
 castray:
-	mov	word [cs:t05taint],0
-	mov	word [cs:r2door],0
+;
+; R5C: midangle (once a frame), the quadrant's bounds and its column code (by
+; quadsetup) are immediates of the instructions below; the taint and the door are zeroed from AX.
+; The quadrant state is these four sites
+;
 	mov	di,[cs:r2recp]
 	mov	[cs:di+REC_COL],ax
 	mov	bx,ax
 	shl	bx,1
+	xor	ax,ax
+	mov	[cs:t05taint],ax
+	mov	[cs:r2door],ax
 	mov	ax,SEG _finetangent
 	mov	es,ax
-	mov	cx,[_midangle]
+..@r5cma:
+	mov	cx,strict word 0			; patched per frame: midangle
+..@r5cma_end:
 	add	cx,[_pixelangle+bx]		; angle of this pixel's ray
 	jns	.nn
 	add	cx,FINEANGLES				; -90 is the same as 270
@@ -2066,14 +2685,26 @@ castray:
 	jb	.q
 	sub	cx,FINEANGLES				; 360-449 is the same as 0-89
 .q:
-	cmp	cx,[cs:t06qlo]
+..@r5cqlo:
+	cmp	cx,strict word 0			; patched by quadsetup: the quadrant's first angle
 	jb	.newq
-	cmp	cx,[cs:t06qhi]
+..@r5cqhi:
+	cmp	cx,strict word 0			; and its end (0: no quadrant set up)
 	jae	.newq
-	jmp	[cs:t06col]
+..@r5cjmp:
+	jmp	strict near col_q0			; patched by quadsetup: the quadrant's COLQ
+..@r5cjmp_end:
 .newq:
 	call	quadsetup
-	jmp	[cs:t06col]
+	jmp	short ..@r5cjmp
+	times	(..@r5cma_end-..@r5cma)-3 db 0		; mov cx,imm16 (imm at +1)
+	times	3-(..@r5cma_end-..@r5cma) db 0
+	times	(..@r5cqhi-..@r5cqlo)-6 db 0		; cmp cx,imm16 (imm at +2) + jb rel8
+	times	6-(..@r5cqhi-..@r5cqlo) db 0
+	times	(..@r5cjmp-..@r5cqhi)-6 db 0
+	times	6-(..@r5cjmp-..@r5cqhi) db 0
+	times	(..@r5cjmp_end-..@r5cjmp)-3 db 0	; jmp rel16 (at +1)
+	times	3-(..@r5cjmp_end-..@r5cjmp) db 0
 
 ;---------------------------------------------------------------------------
 ; quadsetup: CX = an angle (0..3599); set up its quadrant (T06's, plus the step guards'
@@ -2087,9 +2718,9 @@ quadsetup:
 	div	bx							; AX = quadrant 0..3
 	mov	si,ax
 	mul	bx
-	mov	[cs:t06qlo],ax
+	mov	[cs:..@r5cqlo+2],ax
 	add	ax,DEG90
-	mov	[cs:t06qhi],ax
+	mov	[cs:..@r5cqhi+2],ax
 	mov	ax,si
 	shl	ax,12						; the face keys' quadrant bits
 	mov	[cs:r2quad],ax
@@ -2106,7 +2737,7 @@ quadsetup:
 ;
 ; 270-359: xtilestep 1, ytilestep 1, xpartialup, ypartialup
 ;
-	mov	word [cs:t06col],col_q3
+	mov	word [cs:..@r5cjmp+1],col_q3-(..@r5cjmp+3)
 	mov	ax,1
 	mov	bx,1
 	mov	cx,[_xpartialup]
@@ -2116,7 +2747,7 @@ quadsetup:
 ; 0-89: xtilestep 1, ytilestep -1, xpartialup, ypartialdown
 ;
 .q0:
-	mov	word [cs:t06col],col_q0
+	mov	word [cs:..@r5cjmp+1],col_q0-(..@r5cjmp+3)
 	mov	ax,1
 	mov	bx,-1
 	mov	cx,[_xpartialup]
@@ -2126,7 +2757,7 @@ quadsetup:
 ; 90-179: xtilestep -1, ytilestep -1, xpartialdown, ypartialdown
 ;
 .q1:
-	mov	word [cs:t06col],col_q1
+	mov	word [cs:..@r5cjmp+1],col_q1-(..@r5cjmp+3)
 	mov	ax,-1
 	mov	bx,-1
 	mov	cx,[_xpartialdown]
@@ -2136,7 +2767,7 @@ quadsetup:
 ; 180-269: xtilestep -1, ytilestep 1, xpartialdown, ypartialup
 ;
 .q2:
-	mov	word [cs:t06col],col_q2
+	mov	word [cs:..@r5cjmp+1],col_q2-(..@r5cjmp+3)
 	mov	ax,-1
 	mov	bx,1
 	mov	cx,[_xpartialdown]
@@ -2857,3 +3488,15 @@ r4Ktab		dw	0,0,0,0,0,0,0,0	; R4C: this frame's K per wall variant
 r3fface		dw	0			; the face r3face set up last (0ffffh: none this frame)
 r3var		dw	0			; its 2 * variant
 r3plane		dw	0			; its plane's coordinate (fillgap's r2plane)
+r5plo		dw	0			; the lo whose plane stretch r3pred found (0ffffh: none)
+r5pvar		dw	0			; its 2 * variant
+r5rmin		dw	0			; the stretch's coordinates along the plane, lowest
+r5rmax		dw	0			; and highest
+r5loint		dw	0,0			; lo's intercept
+r5flo		dw	0,0			; lo's step along the plane (its finetangent entry)
+r5pbase		dw	0			; plane fill: the spot of the plane's coordinate 0 along it
+r5pX		dw	0			; the plane's tile X (Y): Hit*'s lastintercept
+r5pface		dw	0			; the face of the tile of the fill's last column
+r5pS		db	0			; 1: S (F grows with the column)
+r5pflag		db	0			; 1: fillgap fills a plane (the FILLP variants)
+r5prec:		times RECSIZE db 0	; a new wall's record (FILLP -> emitc)

@@ -317,12 +317,14 @@ _ScalePost:
 
 	mov	di,si
 	shr	di,2					; X in bytes
-	add	di,[_bufferofs]
+..@r5ebo0:
+	add	di,strict word 0		; R5E: patched (R5EPatch): bufferofs
 	shl	si,1
 	mov	bx,[_wallheight+si]		; fractional height (low 3 bits frac)
 	shr	bx,1
 	and	bx,byte 0fffch			; bx = heightscaler*4: (h & ~7) >> 1
-	cmp	bx,[_maxscaleshl2]
+..@r5ems0:
+	cmp	bx,strict word 0		; R5E: patched: maxscaleshl2
 	jg	.clamp
 .heightok:
 	mov	ax,SCREENSEG			; (AX: the scaler's mov ss,ax)
@@ -340,7 +342,8 @@ _ScalePost:
 	ret
 
 .clamp:
-	mov	bx,[_maxscaleshl2]
+..@r5ems1:
+	mov	bx,strict word 0		; R5E: patched: maxscaleshl2
 	jmp	short .heightok
 
 .wide:
@@ -348,14 +351,17 @@ _ScalePost:
 	push	ax					; AH = mask2, AL = mask3
 	mov	di,si
 	shr	di,2					; X in bytes
-	add	di,[_bufferofs]
+..@r5ebo1:
+	add	di,strict word 0		; R5E: patched: bufferofs
 	shl	si,1
 	mov	bx,[_wallheight+si]
 	shr	bx,1
 	and	bx,byte 0fffch
-	cmp	bx,[_maxscaleshl2]
+..@r5ems2:
+	cmp	bx,strict word 0		; R5E: patched: maxscaleshl2
 	jle	.wheightok
-	mov	bx,[_maxscaleshl2]
+..@r5ems3:
+	mov	bx,strict word 0
 .wheightok:
 	mov	ax,SCREENSEG			; (AX = A000h at every call: the scaler's mov ss,ax)
 	mov	es,ax
@@ -402,3 +408,23 @@ _ScalePost:
 	pop	si
 	pop	bp
 	ret
+
+;---------------------------------------------------------------------------------------------
+; R5E: bufferofs and maxscaleshl2 are immediates of ScalePost's
+; instructions. R5EPatch writes them from the globals: AsmRefresh at the start of every frame
+; (every ScalePost of a frame comes after it: the Hit* functions, the fills, WallRefresh's last
+; post), and FarScalePost (WL_DRAW.C) before each call (the debug ShapeTest moves bufferofs
+; between calls). Near, keeps everything but AX.
+;---------------------------------------------------------------------------------------------
+global	_R5EPatch
+_R5EPatch:
+	mov	ax,[_bufferofs]
+	mov	[cs:..@r5ebo0+2],ax
+	mov	[cs:..@r5ebo1+2],ax
+	mov	ax,[_maxscaleshl2]
+	mov	[cs:..@r5ems0+2],ax
+	mov	[cs:..@r5ems1+1],ax
+	mov	[cs:..@r5ems2+2],ax
+	mov	[cs:..@r5ems3+1],ax
+	ret								; (the sites are strict word: add di / cmp bx,imm16 81 /r with the
+									; imm at +2, mov bx,imm16 BB with the imm at +1)
