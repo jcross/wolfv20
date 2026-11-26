@@ -81,8 +81,28 @@ _ScaleLine:
 	mov bp,[_linecmds]
 	mov	dx,SC_INDEX+1				; to set SC_MAPMASK
 
-	mov	bx,[_slinex]
-%define SLW [_slinewidth]
+;
+; T74's sampling: the byte of each column 4k+1 of the span, drawn
+; as pixels 4k..4k+3 (masks 0Fh from the tables: the frame's map mask is 0Fh anyway)
+;
+	mov	ax,[_slinex]
+	mov	si,[_slinewidth]
+	add	si,ax						; the end of the span
+	mov	bx,1
+	sub	bx,ax
+	and	bx,strict word 3
+	add	bx,ax						; the first column 4k+1 in the span
+	sub	si,bx
+	jg	.t74some
+	jmp	.t70none					; none: nothing to draw
+.t74some:
+	dec	bx							; 4k
+	cmp	si,4
+	mov	si,4
+	jbe	.t74one
+	mov	si,8						; and 4k+4..4k+7
+.t74one:
+%define SLW si
 	mov	di,bx
 	shr	di,2						; X in bytes
 	add	di,[_bufferofs]
@@ -138,6 +158,7 @@ _ScaleLine:
 .linedone:
 	mov	ax,ss
 	mov	ds,ax
+.t70none:
 	pop	di							; C "return;"
 	pop	si
 	pop	bp

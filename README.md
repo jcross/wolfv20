@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **Speed-up round 7: the last exact round**. The release builds,
+> This revision is one stage of the repository's history: **4-pixel columns**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -51,6 +51,7 @@ effects.
 | The original game, and the port | the original picture | 2.00 |
 | Rounds 1-5 (exact) | the original picture | 4.42 [1] |
 | Rounds 1-7 (exact) | the original picture | **4.93** |
+| 4-pixel columns | walls and sprites in 4-pixel columns | 9.33 |
 
 [1] Measured with a build of that stage made before a later push-wall fix.
 
@@ -78,6 +79,7 @@ name the techniques; the source's comments use them.
 6. **Round 5**: new wall posts and their heights in place (R4); the actor scan, the draw order and the draws in assembly (SP3); the actor loop, PM_GetPage's hit, the sound interrupt, the doors and CheckLine leaner (LG).
 7. **Round 6**: the sprite drawing inside the scalers' own code segment (SP4); predictions per wall variant and whole planes filled at once (R5); the actor walk, DoActor and PM_GetPage again (LG2); a music timer that interrupts only when something is due (T53, T53S).
 8. **Round 7**: the edge walk's reach and doors (R6); the actor scan's half-plane test and DrawScaleds in assembly (SP5); an actor walk with a cache, the AdLib effect start and the Sound Blaster page search in assembly (LG3). Every frame still the original's: **4.93 FPS**.
+9. **4-pixel columns** (T74): one ray per 4 pixels; the walls and sprites in 4-pixel strips. The game itself unchanged. 9.33 FPS.
 
 ## Building
 
@@ -102,8 +104,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-d7c0c5b2c9524224144277b7e703eb8d5ba33f62c03bd0e9d672bad682d826c3  WOLFV20.EXE
-d4aae777d8934b03a075c1643c82d4899ea96396e696d1e80fc6c0cea071d848  SPEARV20.EXE
+fa24fda7b19ec06831d2a152f7d1b40a986b1f969a0d9e7d34062505f84da9f8  WOLFV20.EXE
+752cdb33615eafdf3cb7d2e2eb28e6dec77846c45d029511898e6f8d611cc4af  SPEARV20.EXE
 ```
 
 ## Credits and license

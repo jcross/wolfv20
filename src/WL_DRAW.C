@@ -471,12 +471,20 @@ unsigned	postwidth;
 */
 
 
-#define NEWPOSTW	1
+#define RAYSTEP		4
+#define NEWPOSTW	4
 
 
 
-#define SAMEPOST(t)	((t) == (unsigned)postsource)
-#define WIDENPOST()	{ postwidth++; wallheight[pixx] = wallheight[pixx-1]; }
+/*
+	STALEPOST: a post is widened only by the column right after it.
+	The frame's first column can meet the last post of the frame before (ending at viewwidth):
+	id's door and push-wall Hit* test only lasttilehit, and widening that stale post wrote past
+	the view into the border, which nothing redraws (screen columns 312-313). Within a frame the
+	test always holds.
+*/
+#define SAMEPOST(t)	((t) == (unsigned)postsource && postwidth+RAYSTEP <= 8 && postx+postwidth == pixx)
+#define WIDENPOST()	{ postwidth += RAYSTEP; wallheight[pixx] = wallheight[pixx-RAYSTEP]; }
 
 
 /*

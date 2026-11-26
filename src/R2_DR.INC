@@ -55,8 +55,9 @@
 ; on one face through one door tile, its half step landing on either side of the tile's edge). R6A,
 ; R6E and R6F change only which columns are cast; R6B, R6C and R6D only how the same values are made.
 
-R2NEWW		equ	1
-R2CSTEP		equ	1
+R2LSTEP		equ	4
+R2NEWW		equ	4
+R2CSTEP		equ	1			; the cast lattice: every column
 
 segment _DATA
 extern	_viewsin		;DWORD (signed magnitude fraction)
@@ -81,6 +82,7 @@ OP_INCBP	equ	045h
 OP_DECBP	equ	04dh
 
 %define R3N 127				; R6A: R4C's binary lifting (64 .. 1) reaches lo+127
+%assign R6CF 1				; R6C (the fill macros test it with %if)
 
 ; a cast record (castray's result, in place on the record stack)
 REC_FACE	equ	0		; word: tile ((x<<6)+y) | quadrant<<12 | FACE_H | FACE_TAINT
@@ -165,6 +167,24 @@ DOOR_ABOVE	equ	4000h
 	neg	ax
 	sbb	dx,0
 %%ok:
+%endmacro
+
+; R2GROUP: AX = the height of the drawn column at 2*col = SI: to the other columns of its group
+%macro R2GROUP 0
+	mov	[_wallheight+si-2],ax
+	mov	[_wallheight+si+2],ax
+	mov	[_wallheight+si+4],ax
+%endmacro
+
+; R2WIDEN new: the merge of a drawn column (2*col = SI) into the post: SAMEPOST (at most 8 pixels:
+; the mask tables' limit; else to "new"), WIDENPOST, the group copy. Uses AX
+%macro R2WIDEN 1
+	cmp	word [_postwidth],8-R2LSTEP
+	ja	%1
+	add	word [_postwidth],R2LSTEP
+	mov	ax,[_wallheight+si-2*R2LSTEP]
+	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-RAYSTEP]
+	R2GROUP
 %endmacro
 
 ;============================
@@ -1553,6 +1573,11 @@ emitlo:
 	mov	si,ax
 	shl	si,1						; SI = 2 * the column (ScalePost keeps it)
 	mov	dl,[cs:bx+REC_KIND]
+	sub	ax,RAYPHASE
+	test	al,RAYMASK
+	jz	.drawn
+	ret
+.drawn:
 	or	dl,dl
 	jz	emitv
 	dec	dl
@@ -1590,9 +1615,7 @@ emitv:
 .tex:
 	cmp	ax,[_postsource]
 	jne	.new
-	inc	word [_postwidth]			; wide scale
-	mov	ax,[_wallheight+si-2]
-	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
+	R2WIDEN	.new
 	ret
 .new:
 	mov	[cs:t05tex],ax
@@ -1632,9 +1655,7 @@ emith:
 .tex:
 	cmp	ax,[_postsource]
 	jne	.new
-	inc	word [_postwidth]			; wide scale
-	mov	ax,[_wallheight+si-2]
-	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
+	R2WIDEN	.new
 	ret
 .new:
 	mov	[cs:t05tex],ax
@@ -1648,6 +1669,7 @@ emith:
 ;
 emitpost:
 	mov	[_wallheight+si],ax
+	R2GROUP							; (ScalePost below reads only the last post's column)
 	call	_ScalePost					; near (T08): keeps SI BP
 	mov	ax,[cs:t05tex]
 	mov	[_postsource],ax
@@ -1795,6 +1817,7 @@ r4nwh:
 ;
 r4nw:
 	mov	[_wallheight+si],ax
+	R2GROUP							; (ScalePost below reads only the last post's column)
 	cmp	word [_lastside],-1
 	je	.first						; the first post of the view: nothing to draw yet
 	push	dx
@@ -2138,6 +2161,70 @@ R6CN		equ	16
 fillgap:
 	mov	dl,[cs:bx+REC_KIND]			; R5B: top's kind is lo's (one untainted face)
 	mov	[cs:r2lokind],dl
+;
+; the drawn columns of the gap: the first is f = lo+1 + ((RAYPHASE-lo-1) & RAYMASK), then every
+; RAYSTEP; none before AX: nothing to do. The loop advances SI by RAYSTEP first: it starts at f-RAYSTEP
+;
+	mov	dx,[cs:r2lo]
+	mov	cx,RAYPHASE-1
+	sub	cx,dx						; RAYPHASE-lo-1
+	and	cx,RAYMASK
+	add	cx,dx
+	inc	cx							; f
+	cmp	cx,ax
+	jb	.some
+	ret								; no drawn column in the gap
+.some:
+	sub	cx,R2LSTEP
+	shl	cx,1
+	mov	[cs:r2fcol],cx
+;
+; r2hit: Hit* would not take its "same wall (door) as the last post" branch for lo's face, so the
+; gap's first drawn column calls its Hit* function. The test is Hit*'s: a wall, lastside (1 for
+; a vertical face, 0 for a horizontal one), lastintercept (the tile's X or Y) and lasttilehit;
+; a door, lasttilehit only. tilehit is the tile's byte, as the DDA leaves it.
+;
+	mov	byte [cs:r2hit],1
+	mov	bx,[cs:r2loface]
+	and	bx,0fffh					; the tile
+	mov	cl,[_tilemap+bx]
+	xor	ch,ch
+	cmp	cx,[_lasttilehit]
+	jne	.hit
+	mov	cl,[cs:r2lokind]
+	cmp	cl,1
+	ja	.sdoor						; a door: lasttilehit, and (STALEPOST) the post ends at f
+	je	.hh
+	shr	bx,6						; a vertical face: X
+	cmp	word [_lastside],1
+	jne	.hit
+	jmp	short .hint
+.hh:
+	and	bx,63						; a horizontal face: Y
+	cmp	word [_lastside],0
+	jne	.hit
+.hint:
+	cmp	bx,[_lastintercept]			; (only ever xtile or ytile: the high word is 0)
+	jne	.hit
+	jmp	short .same
+;
+; STALEPOST: WL_DRAW.C's SAMEPOST for this shortcut. The door
+; test is lasttilehit only, so the frame's first drawn column (column 1 at T74, which is never
+; cast first: column 0 is) can meet the last frame's post, ending at viewwidth: widened, it was
+; drawn into the right border. The shortcut needs the post to end at f, the gap's first drawn
+; column (r2fcol = 2 * (f - RAYSTEP)), as it always does within a frame; else the column calls
+; its C Hit* function, whose SAMEPOST has the same test.
+;
+.sdoor:
+	mov	cx,[_postx]
+	add	cx,[_postwidth]
+	shl	cx,1
+	sub	cx,2*R2LSTEP
+	cmp	cx,[cs:r2fcol]
+	jne	.hit
+.same:
+	mov	byte [cs:r2hit],0
+.hit:
 	shl	ax,1
 	mov	[cs:r2end],ax
 	mov	si,[cs:r2lo]
@@ -2271,6 +2358,7 @@ fillgap:
 	mov	bx,cx
 	mov	ax,SEG _finetangent
 	mov	es,ax
+	mov	si,[cs:r2fcol]				; the loop's first column is f
 ;
 ; R4A: a wall variant's CalcHeight takes the face's half of nx (gxt for a vertical face, gyt for a
 ; horizontal one: R2B's cache, by the plane) as immediates; patch them when the variant's code
@@ -2481,8 +2569,7 @@ r3dgy:
 %assign R4DF 1						; R4D: the texture's sign and flip folded into B
 %endif
 %1:
-	inc	si
-	inc	si
+	add	si,byte 2*R2LSTEP			; the next drawn column
 %1 %+ _n:
 	cmp	si,strict word 0			; patched: 2 * the end (exclusive)
 	jb	%%col
@@ -2610,12 +2697,20 @@ r3dgy:
 	neg	ax
 	add	ax,0fc0h					; texture = 0xfc0-texture
 %endif
+	cmp	byte [cs:r2hit],0
+%if R4AF && R6CF
+	jne	%%hitt						; (R6C: by a jump below, so that this one stays short)
+%else
+	jne	%%hit						; the post is not lo's face's: this column's Hit*
+%endif
 	cmp	ax,[_postsource]
 	jne	%%new
-	inc	word [_postwidth]			; wide scale
-	mov	ax,[_wallheight+si-2]
-	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
+	R2WIDEN	%%new
 	jmp	%1
+%if R4AF && R6CF
+%%hitt:
+	jmp	%%hit
+%endif
 %%new:
 %if R4AF
 ;
@@ -2679,6 +2774,7 @@ r3dgy:
 %endif
 %endif	; R4AF
 	mov	[_wallheight+si],ax
+	R2GROUP							; (ScalePost below reads only the last post's column)
 	push	di
 	call	_ScalePost					; near (T08): keeps SI BP
 	pop	di
@@ -2693,6 +2789,43 @@ r3dgy:
 	shr	ax,1
 	mov	[_postx],ax
 	mov	ax,SEG _finetangent			; ScalePost changed ES
+	mov	es,ax
+	jmp	%1
+;
+; T74: the gap's first drawn column when the post is not lo's face's: its Hit*
+; function through emitc, from a record of lo's face (kind, tilehit) with this column's
+; intercept along the face (CX:BX) and, for a door, the door plane's (its tile coordinate
+; + 8000h), as the DDA leaves them; HITCALL copies the height to the group
+;
+%%hit:
+%if R3DF
+	R3DINT	%2, %4						; R3D: CX:BX = the intercept
+%endif
+	mov	byte [cs:r2hit],0
+	push	si
+	push	di
+	push	bp
+	mov	[cs:r2hrec+REC_INT],bx
+	mov	[cs:r2hrec+REC_INT+2],cx
+%if %6
+	mov	word [cs:r2hrec+REC_INT2],8000h
+	mov	ax,[cs:r2plane]
+	mov	[cs:r2hrec+REC_INT2+2],ax
+%endif
+	mov	cx,[cs:r2loface]
+	mov	bx,cx
+	and	bx,0fffh
+	mov	al,[_tilemap+bx]
+	mov	[cs:r2hrec+REC_TILEHIT],al
+	mov	al,[cs:r2lokind]
+	mov	[cs:r2hrec+REC_KIND],al
+	mov	[cs:r2hrec+REC_FACE],cx		; (R4B's new wall reads the face of a door frame's side)
+	mov	bx,r2hrec
+	call	emitc
+	pop	bp
+	pop	di
+	pop	si
+	mov	ax,SEG _finetangent			; (the Hit* function and ScalePost change ES)
 	mov	es,ax
 	jmp	%1
 	; the patched immediates: cmp si,imm16 (imm at +2 from %1_n), add bx,imm16 (imm at +2), add bx /
@@ -2749,8 +2882,7 @@ r3dgy:
 
 %macro FILLP 5
 %1:
-	inc	si
-	inc	si
+	add	si,byte 2*R2LSTEP			; the next drawn column
 %1 %+ _n:
 	cmp	si,strict word 0			; patched: 2 * the end (exclusive)
 	jb	%%col
@@ -2841,9 +2973,7 @@ r3dgy:
 	and	ax,0fc0h					; texture
 	cmp	ax,[_postsource]
 	jne	%%new
-	inc	word [_postwidth]			; wide scale
-	mov	ax,[_wallheight+si-2]
-	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
+	R2WIDEN	%%new
 	jmp	%1
 %%tilet:
 	jmp	%%tile
@@ -2875,6 +3005,7 @@ r3dgy:
 %endif
 	R6CHDIV	%1						; R6C: chdiv in place
 	mov	[_wallheight+si],ax
+	R2GROUP							; (ScalePost below reads only the last post's column)
 	push	di
 	call	_ScalePost					; near (T08): keeps SI BP
 	pop	di
@@ -3830,3 +3961,7 @@ r5pface		dw	0			; the face of the tile of the fill's last column
 r5pS		db	0			; 1: S (F grows with the column)
 r5pflag		db	0			; 1: fillgap fills a plane (the FILLP variants)
 r5prec:		times RECSIZE db 0	; a new wall's record (FILLP -> emitc)
+r2fcol		dw	0			; fill: 2 * the column before the first drawn one (by RAYSTEP)
+r2hit		db	0			; fill: the post is not lo's face's: the first drawn column calls Hit*
+			db	0
+r2hrec:		times RECSIZE db 0	; its record (lo's face, the column's intercepts)

@@ -36,6 +36,8 @@ SC_INDEX	equ	03C4h
 	nop
 %endmacro
 
+%define RAYMASK		3
+%define RAYPHASE	1
 
 ; an undrawn ray: no Hit* call, straight to the next ray
 %macro SKIPUNDRAWN 0
@@ -45,6 +47,13 @@ SC_INDEX	equ	03C4h
 ; sprites clip against wallheight per column)
 %macro HITCALL 1
 	call	%1					; T08=2: the Hit* functions are near (WL_DRAW_TEXT)
+	mov	bx,[_pixx]
+	shl	bx,1
+	mov	ax,[_wallheight+bx]
+	mov	[_wallheight+bx-2],ax
+	mov	[_wallheight+bx+2],ax
+	mov	[_wallheight+bx+4],ax
+%%nofill:
 %endmacro
 
 ;============================================================================
@@ -303,18 +312,12 @@ _ScalePost:
 	push	bp
 	push	si
 
+;
+; C3 + T74: T74's ScalePost on S2A's: postx is 4k+1, postwidth 4 or 8
+; (whole bytes); the map mask is 0Fh for the whole frame (VGAClearScreen sets it), so there is no
+; OUT. A post of 8 is two calls, DI and SI saved around the first (as C2 + T74's).
+;
 	mov	si,[_postx]
-	mov	bx,si
-	and	bx,byte 3
-	shl	bx,3					; bx = pixel*8+pixwidth
-	add	bx,[_postwidth]
-	mov	al,[_mapmasks1-1+bx]	; -1 because no widths of 0
-	mov	dx,SC_INDEX+1
-	out	dx,al					; set bit mask register
-	mov	ah,[_mapmasks2-1+bx]	; second byte (the scaler keeps AH)
-	or	ah,ah
-	jnz	.wide
-
 	mov	di,si
 	shr	di,2					; X in bytes
 ..@r5ebo0:
@@ -325,89 +328,40 @@ _ScalePost:
 	and	bx,byte 0fffch			; bx = heightscaler*4: (h & ~7) >> 1
 ..@r5ems0:
 	cmp	bx,strict word 0		; R5E: patched: maxscaleshl2
-	jg	.clamp
-.heightok:
+	jle	.qheightok
+..@r5ems1:
+	mov	bx,strict word 0		; R5E: patched: maxscaleshl2
+.qheightok:
 	mov	ax,SCREENSEG			; (AX: the scaler's mov ss,ax)
 	mov	es,ax
 	mov	cx,S2_STEP
 	mov	bp,S2_ODD
 	mov	dx,ss					; DGROUP, for the scaler's mov ss,dx
+	cmp	word [_postwidth],4		; (before DS moves; LDS keeps the flags)
 	lds	si,[_postsource]
+	ja	.qwide
 	cli
-	call	far [ss:bx+_fullscalefarcall]	; one byte: nothing to restore
+	call	far [ss:bx+_fullscalefarcall]	; the 4 pixels
 	sti
+.qdone:
 	mov	ds,dx
 	pop	si
 	pop	bp
 	ret
-
-.clamp:
-..@r5ems1:
-	mov	bx,strict word 0		; R5E: patched: maxscaleshl2
-	jmp	short .heightok
-
-.wide:
-	mov	al,[_mapmasks3-1+bx]	; third byte's mask (0: none)
-	push	ax					; AH = mask2, AL = mask3
-	mov	di,si
-	shr	di,2					; X in bytes
-..@r5ebo1:
-	add	di,strict word 0		; R5E: patched: bufferofs
-	shl	si,1
-	mov	bx,[_wallheight+si]
-	shr	bx,1
-	and	bx,byte 0fffch
-..@r5ems2:
-	cmp	bx,strict word 0		; R5E: patched: maxscaleshl2
-	jle	.wheightok
-..@r5ems3:
-	mov	bx,strict word 0
-.wheightok:
-	mov	ax,SCREENSEG			; (AX = A000h at every call: the scaler's mov ss,ax)
-	mov	es,ax
-	mov	cx,S2_STEP
-	mov	bp,S2_ODD
-	mov	dx,ss
-	lds	si,[_postsource]
+.qwide:
 	push	di
 	push	si
 	cli
-	call	far [ss:bx+_fullscalefarcall]	; first byte
+	call	far [ss:bx+_fullscalefarcall]	; the first 4 pixels
 	sti
 	pop	si
 	pop	di
 	inc	di
-	pop	ax
-	xchg	al,ah					; AL = mask2, AH = mask3
-	mov	dx,SC_INDEX+1
-	out	dx,al					; set bit mask register
-	mov	dx,ss
-	or	ah,ah
-	jz	.wlast
-	mov	al,ah
-	push	ax					; AL = mask3
-	push	di
-	push	si
-	mov	ax,es
+	mov	ax,es					; (AX = A000h again: the scaler's mov ss,ax)
 	cli
-	call	far [ss:bx+_fullscalefarcall]	; second byte of three
+	call	far [ss:bx+_fullscalefarcall]	; the next 4 (postwidth 8)
 	sti
-	pop	si
-	pop	di
-	inc	di
-	pop	ax
-	mov	dx,SC_INDEX+1
-	out	dx,al					; set bit mask register
-	mov	dx,ss
-.wlast:
-	mov	ax,es
-	cli
-	call	far [ss:bx+_fullscalefarcall]	; last byte
-	sti
-	mov	ds,dx
-	pop	si
-	pop	bp
-	ret
+	jmp	short .qdone
 
 ;---------------------------------------------------------------------------------------------
 ; R5E: bufferofs and maxscaleshl2 are immediates of ScalePost's
@@ -420,11 +374,8 @@ global	_R5EPatch
 _R5EPatch:
 	mov	ax,[_bufferofs]
 	mov	[cs:..@r5ebo0+2],ax
-	mov	[cs:..@r5ebo1+2],ax
 	mov	ax,[_maxscaleshl2]
 	mov	[cs:..@r5ems0+2],ax
 	mov	[cs:..@r5ems1+1],ax
-	mov	[cs:..@r5ems2+2],ax
-	mov	[cs:..@r5ems3+1],ax
 	ret								; (the sites are strict word: add di / cmp bx,imm16 81 /r with the
 									; imm at +2, mov bx,imm16 BB with the imm at +1)
