@@ -474,6 +474,7 @@ sp4_vwr	equ	$-2
 	mov	bx,[es:SP4DOFS]
 	add	bx,SP4D_SP2D
 	mov	[S_DRV],bx
+	mov	cx,[HEIGHT]					; SP5B: d_sp2d takes the height in CX
 	push	es
 	call	far [S_DRV]				; AX = 2*first, DX = 2*end, SI = 2*(the column of p = 0)
 	pop	es
@@ -571,6 +572,68 @@ sp4_vwr	equ	$-2
 	mov	sp,bp
 	pop	bp
 	retf
+
+;
+; sp5pix (SP5B): SP2D's run straight from sp3scale (WL_SC_A.ASM, SP3C), for
+; the sprites _ScaleShapeA would send to .pix with leftpix < 31: not simple, scale = height>>3
+; at most 32 and below stepbytwo. The same range test, the same run [x0+F(leftpix),
+; x0+F(rightpix+1)) clipped to [0, viewwidth), x0 = xcenter-sb, F(t) = (t*sb)>>5, and the same
+; drawer entry (d_sp2d, its height in CX) with the same arguments: the same columns.
+; Near; in: AX = the shape's segment, BX = height, CX = the scaler's segment, DX = xcenter,
+; DI = sb (the scale), SI = leftpix (1..30). Keeps BP DS; changes AX BX CX DX SI DI ES.
+;
+sp5pix:
+	push	bp
+	mov	es,cx						; ES = the scaler
+	mov	cx,di						; CL = sb (CH = 0)
+	mov	bp,[_viewwidth]
+	cmp	dx,-512
+	jl	.out						; nothing to draw (as _ScaleShapeA)
+	lea	di,[bp+512]
+	cmp	dx,di
+	jg	.out
+	push	ds
+	mov	ds,ax						; DS = the shape
+	sub	dx,cx						; DX = x0 = xcenter - sb
+	xchg	ax,si						; AL = leftpix
+	mul	cl
+	shr	ax,5						; F(leftpix)
+	add	ax,dx						; the run's first column
+	jns	.f
+	xor	ax,ax						; clipped to 0
+.f:
+	xchg	ax,di						; DI = first
+	mov	ax,[2]						; rightpix
+	inc	ax
+	mul	cl
+	shr	ax,5						; F(rightpix+1)
+	add	ax,dx						; the column after its last
+	cmp	ax,bp
+	jle	.e
+	mov	ax,bp						; clipped to viewwidth
+.e:
+	cmp	di,ax
+	jge	.none						; nothing in the view
+	shl	ax,1
+	xchg	ax,di						; DI = 2*end, AX = first
+	shl	ax,1						; 2*first
+	mov	si,dx
+	shl	si,1						; 2*x0
+	mov	dx,di						; 2*end
+	mov	cx,bx						; height
+	mov	di,[es:SP4DOFS]
+	add	di,SP4D_SP2D				; the drawer's SP2D entry, seen from this scaler
+	push	cs
+	push	word .back
+	push	es
+	push	di
+	retf							; far call (the return address pushed above)
+.back:
+.none:
+	pop	ds
+.out:
+	pop	bp
+	ret
 
 ;
 ; sp4w1 / sp4dc: the texel walk's column (SP2A's sp2w1 / sp2dc: the same arguments): DI = 2*slinex,
@@ -671,7 +734,9 @@ dseg1:
 	call	dx						; scale the segment of pixels
 	mov	[cs:bx],ah					; unpatch the RET
 	pop	si
-	jmp	short dseg1
+	lodsw							; SP5C: the list's end tested at the bottom
+	test	ax,ax
+	jnz	.l
 .r:
 	ret
 
@@ -714,7 +779,9 @@ dseg2f:
 	call	[bp]
 	mov	[cs:bx],ah
 	pop	si
-	jmp	short dseg2f
+	lodsw
+	test	ax,ax
+	jnz	.l
 .r:
 	ret
 
@@ -760,7 +827,9 @@ dseg3f:
 	call	[bp]
 	mov	[cs:bx],ah
 	pop	si
-	jmp	short dseg3f
+	lodsw
+	test	ax,ax
+	jnz	.l
 .r:
 	ret
 
@@ -827,8 +896,7 @@ d_sp2d:
 .pic:
 	pop	bx
 	mov	[cs:bx+(.p_end-.pic)],dx
-	mov	ax,[HEIGHT]
-	mov	[cs:bx+(.p_h-.pic)],ax
+	mov	[cs:bx+(.p_h-.pic)],cx		; SP5B: the height in CX (and bufferofs from DGROUP)
 	mov	ax,[cs:128]					; codeofs[64]: the RETF; the texel table is after it
 	inc	ax
 	sub	ax,si
@@ -837,7 +905,7 @@ d_sp2d:
 	sub	ax,[0]
 	sub	ax,[0]
 	mov	[cs:bx+(.p_lp-.pic)],ax		; 4-2*leftpix: texel t's segment list is [ds:2t + this]
-	mov	ax,[S_BUF]
+	mov	ax,[ss:_bufferofs]
 	mov	[cs:bx+(.p_buf-.pic)],ax
 	mov	ax,SCREENSEG
 	mov	es,ax
@@ -874,6 +942,11 @@ d_sp2d:
 	pop	bp
 	retf
 .cols:								; DI = 2*x, then x+4, ..: the drawn columns of this pass
+	mov	bp,di						; SP5C: BP = the column's byte, one
+	shr	bp,3						; more for each step of 4 columns
+	add	bp,strict word 0			; bufferofs
+.p_buf	equ	$-2
+.colx:
 	cmp	word [ss:_wallheight+di],strict word 0	; height
 .p_h	equ	$-2
 	jae	short .skip					; obscured by closer wall
@@ -882,10 +955,6 @@ d_sp2d:
 .p_tab	equ	$-2
 	mov	si,[word si+0]		; the column's segment list
 .p_lp	equ	$-2
-	mov	bp,di
-	shr	bp,3						; X in bytes
-	add	bp,strict word 0			; bufferofs
-.p_buf	equ	$-2
 .seg:								; dseg1, inline
 	lodsw
 	test	ax,ax
@@ -909,14 +978,17 @@ d_sp2d:
 	call	dx
 	mov	[cs:bx],ah
 	pop	si
-	jmp	short .seg
+	lodsw							; SP5C: the list's end tested at the bottom
+	test	ax,ax
+	jnz	short .segl
 .segdone:
 	pop	di
 .skip:
+	inc	bp							; the next column's byte (x+4)
 	add	di,8
 	cmp	di,strict word 0			; 2*end
 .p_end	equ	$-2
-	jl	short .cols
+	jl	short .colx
 	ret
 
 d_cols:								; (T74 only)

@@ -110,6 +110,13 @@ extern	void __cdecl	T53Stop(void);	extern byte __far t53off;	// LG2: T53t0 sets 
 extern	void __interrupt __far	T53St0(void);
 #pragma aux T53St0 "_*";
 static	isr_t	__far	t53ISR;		// the ISR SDL_SetTimerSpeed installed (far data: DGROUP is full)
+// LG3C (ID_SD_A.ASM): SDL_AlSetFXInst's eleven writes in one routine
+extern	void __cdecl	LG3SetFXInst(Instrument far *inst,byte m,byte c);
+// LG3D: is a channel-0 music write near (interrupts off), the effects-step count, and the
+// AdLib part of DOFX (interrupts off)
+extern	word __cdecl	LG3MusicNear(void);
+extern	word __cdecl	LG3FxCount(void);
+extern	void __cdecl	LG3FxStep(void);
 
 // Variables marked volatile below are written by the timer ISRs (ID_SD_A.ASM,
 // SDL_DigitizedDone, SDL_SBService) and read by the game, or the reverse.
@@ -1528,6 +1535,37 @@ SDL_ALPlaySound(AdLibSound far *sound)
 	SDL_ALStopSound();
 
 	flags = SDL_PushfCli();
+	// LG3D: the two instruments' 22 writes with interrupts on between
+	// them, when the music writes none of channel 0's registers in the next LG3HORIZON ticks
+	// (LG3MusicNear). Each write still runs with interrupts off (LG3SetFXInst), so no ISR
+	// write comes between its address and its data or in its 23.5 us after. alSound stays nil
+	// (SDL_ALStopSound) until the instrument is written, so the effects steps of the ISRs
+	// that run meanwhile write nothing to channel 0, and the music they write is on other
+	// registers: each register gets the same values in the same order as under one CLI.
+	// What one CLI changes is when the interrupts come: an effects step that falls inside the
+	// set-up runs at its end and plays the sound's first byte there. Here it runs on time
+	// and finds alSound nil, so the set-up's end plays that byte itself (LG3FxStep, when
+	// LG3FxCount moved), with interrupts off, as that late interrupt would: the same writes
+	// at the same point. A bad instrument, or channel-0 music near, takes the path below.
+	inst = &sound->inst;
+	if ((inst->mSus | inst->cSus) && !LG3MusicNear ())
+	{
+		word	fx = LG3FxCount ();
+
+		SDL_Popf(flags);
+		LG3SetFXInst(&alZeroInst,modifiers[0],carriers[0]);	// DEBUG
+		LG3SetFXInst(inst,modifiers[0],carriers[0]);
+		flags = SDL_PushfCli();
+		alLengthLeft = sound->common.length;
+		data = sound->data;
+		data = SDL_HugeNorm(data);
+		alSound = (byte far *)data;
+		alBlock = ((sound->block & 7) << 2) | 0x20;
+		if (LG3FxCount () != fx)
+			LG3FxStep ();
+		SDL_Popf(flags);
+		return;
+	}
 
 	alLengthLeft = sound->common.length;
 	data = sound->data;
@@ -1542,8 +1580,9 @@ SDL_ALPlaySound(AdLibSound far *sound)
 		Quit("SDL_ALPlaySound() - Bad instrument");
 	}
 
-	SDL_AlSetFXInst(&alZeroInst);	// DEBUG
-	SDL_AlSetFXInst(inst);
+	// LG3C (ID_SD_A.ASM): the same 22 writes in the same CLI, without an alOut call each
+	LG3SetFXInst(&alZeroInst,modifiers[0],carriers[0]);	// DEBUG
+	LG3SetFXInst(inst,modifiers[0],carriers[0]);
 
 	SDL_Popf(flags);
 }

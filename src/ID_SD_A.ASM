@@ -1189,3 +1189,205 @@ _T53St0:
 	pop	ax
 	pop	ds
 	iret
+
+;============================================================================
+;
+;	LG3C: SDL_AlSetFXInst's eleven alOut calls as one routine.
+;	void far cdecl LG3SetFXInst(Instrument far *inst, byte m, byte c): the same registers
+;	and values in the same order (m + alChar = mChar, m + alScale = mScale, m + alAttack =
+;	mAttack, m + alSus = mSus, m + alWave = mWave, the same five for c, alFeedCon = 0; m and
+;	c are modifiers[0] and carriers[0], passed by the C caller; a table gives each write's
+;	register and field), each one written as T50's alOut writes it (the address, 3 INs, the
+;	data, 16 INs: OPLOUT, the same port accesses) inside a PUSHF/CLI .. POPF of its own: called
+;	with interrupts off (LG3C's SDL_ALPlaySound) the eleven run in the caller's CLI, as before,
+;	only without the far call, frame and stack arguments of every write; called with interrupts
+;	on (LG3D) each write is one short window.
+;	Instrument (ID_SD.H): mChar 0, cChar 1, mScale 2, cScale 3, mAttack 4, cAttack 5, mSus 6,
+;	cSus 7, mWave 8, cWave 9.
+;
+%macro	LG3W 0						; AL = register, AH = value
+	pushf
+	cli
+	OPLOUT
+	popf
+%endmacro
+
+global	_LG3SetFXInst
+_LG3SetFXInst:
+	push	bp
+	mov	bp,sp
+	push	bx
+	push	cx
+	push	si
+	push	di
+	push	es
+	les	bx,[bp+6]				; inst
+	mov	si,lg3fxtab
+	mov	cx,10
+.w:
+	mov	al,[bp+10]				; m for the first five writes
+	cmp	cl,5
+	ja	.op
+	mov	al,[bp+12]				; c for the next five
+.op:
+	add	al,[cs:si]				; + the register
+	mov	dl,[cs:si+1]			; the field
+	xor	dh,dh
+	mov	di,dx
+	mov	ah,[es:bx+di]
+	LG3W
+	add	si,2
+	loop	.w
+	mov	ax,00c0h				; alFeedCon, 0
+	LG3W
+	pop	es
+	pop	di
+	pop	si
+	pop	cx
+	pop	bx
+	pop	bp
+	retf
+lg3fxtab	db	20h,0, 40h,2, 60h,4, 80h,6, 0e0h,8		; m + 20h 40h 60h 80h E0h: mChar mScale mAttack mSus mWave
+			db	20h,1, 40h,3, 60h,5, 80h,7, 0e0h,9		; c + the same: cChar cScale cAttack cSus cWave
+
+;============================================================================
+;
+;	LG3D: an AdLib effect start with interrupts on between its writes.
+;	LG3FxCount: word far cdecl LG3FxCount(void) = 2 x TimeCount + count_time (low words).
+;	Every effects step of every timer ISR (T53t0, LGt0FastNoSS / SDL_t0FastAsmService's
+;	LGFXTIME, SDL_t0SlowAsmService) does count_time + 1 and then LGTIME/TIME (count_time 2:
+;	TimeCount + 1, count_time 0), so this grows by exactly one an effects step: two readings
+;	with interrupts off tell whether an effects step ran between them (no two can run in an
+;	effect's set-up: they are 7.1 ms apart).
+;	LG3FxStep: void far cdecl LG3FxStep(void), interrupts off: the AdLib part of DOFX (T50's:
+;	the same instructions and writes), which the effects step that ran during the set-up (it
+;	found alSound nil) would have done had it come at the set-up's end, as with the set-up
+;	under one CLI the deferred interrupt does.
+;
+;	LG3MusicNear: word far cdecl LG3MusicNear(void), interrupts off: 1 when the music might
+;	write one of channel 0's registers (the effect's: operators 0 and 3 at 20h 23h 40h 43h 60h
+;	63h 80h 83h E0h E3h, and A0h B0h C0h) within LG3HORIZON ticks from its next event, else 0.
+;	sqActive 0: no music, 0; 2 (it starts at the next interrupt): 1. Else the song's events
+;	from sqHackPtr (the first not yet written, in every ISR) are read in order, their delays
+;	added (the song's end: the next loop's first event one tick on, as the ISRs restart it),
+;	until LG3HORIZON ticks: 1 at the first channel-0 register, 1 after LG3MAXEV events (a
+;	conservative answer), else 0. The ISR that runs during an effect's set-up (less than one
+;	700 Hz tick: 22 writes) serves at most the next PIT edge, at most 6 ticks after the next
+;	event's tick (the interrupt before the set-up wrote every event due by its tick; the next
+;	one comes at most 5 ticks after it), so with 0 no music write in it touches channel 0.
+;	(id's songs write channel 0 only in their set-up block, the first 16 events of a loop.)
+;
+LG3HORIZON	equ	8
+LG3MAXEV	equ	64
+global	_LG3MusicNear
+_LG3MusicNear:
+	cmp	byte [_sqActive],1
+	jb	.no						; no music
+	jne	.yes					; it starts at the next interrupt
+	push	bx
+	push	cx
+	push	dx
+	push	di
+	push	es
+	les	di,[_sqHackPtr]
+	mov	cx,[_sqHackLen]
+	xor	dx,dx					; ticks from the next event
+	mov	bx,LG3MAXEV
+	jcxz	.near				; (an empty song: the ISR restarts it)
+.scan:
+	mov	al,[es:di]				; the register
+	cmp	al,20h
+	jb	.ok						; 00h-1Fh: not a channel register
+	cmp	al,0a0h
+	jb	.op
+	cmp	al,0d0h
+	jb	.chn
+	cmp	al,0e0h
+	jb	.ok						; D0h-DFh
+.op:							; 20h-9Fh, E0h-FFh: operator registers (operator = low 5 bits)
+	and	al,1fh
+	jz	.near					; operator 0: channel 0's modulator
+	cmp	al,3
+	je	.near					; operator 3: its carrier
+	jmp	short .ok
+.chn:							; A0h-CFh: channel registers (channel = low 4 bits)
+	test	al,0fh
+	jz	.near
+.ok:
+	dec	bx
+	jz	.near
+	sub	cx,4
+	jz	.wrap
+	add	dx,[es:di+2]			; ticks to the event after this one
+	jc	.far
+	add	di,4
+	cmp	dx,LG3HORIZON
+	jb	.scan
+	jmp	short .far
+.wrap:							; the song's last event: the next loop's first is one tick on
+	les	di,[_sqHack]
+	mov	cx,[_sqHackSeqLen]
+	inc	dx
+	jcxz	.near
+	cmp	dx,LG3HORIZON
+	jb	.scan
+.far:
+	xor	ax,ax
+	jmp	short .done
+.near:
+	mov	ax,1
+.done:
+	pop	es
+	pop	di
+	pop	dx
+	pop	cx
+	pop	bx
+	retf
+.no:
+	xor	ax,ax
+	retf
+.yes:
+	mov	ax,1
+	retf
+
+global	_LG3FxCount
+_LG3FxCount:
+	mov	ax,[_TimeCount]
+	add	ax,ax
+	add	ax,[count_time]
+	retf
+
+global	_LG3FxStep
+_LG3FxStep:
+	push	di
+	push	es
+	les	di,[_alSound]				; AdLib sound effects (DOFX, T50)
+	mov	ax,es
+	or	ax,di
+	jz	.noal
+	mov	ah,[es:di]
+	or	ah,ah
+	jz	.aldone
+	mov	al,alFreqL
+	call	.out
+	mov	ah,[_alBlock]
+.aldone:
+	mov	al,alFreqH
+	call	.out
+	inc	word [_alSound]
+	dec	word [_alLengthLeft]
+	jnz	.noal
+	xor	ax,ax
+	mov	[_alSound],ax				; Zero the pointer
+	mov	[_alSound + 2],ax
+	mov	[_SoundNumber],ax			; Indicate no sound
+	mov	[_SoundPriority],ax			;  with no priority
+	mov	al,alFreqH					; Turn off the sound (AH = 0)
+	call	.out
+.noal:
+	pop	es
+	pop	di
+	retf
+.out:							; (one OPLOUT for the three writes)
+	OPLOUT
+	ret

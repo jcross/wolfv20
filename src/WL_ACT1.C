@@ -1,6 +1,10 @@
 // WL_ACT1.C
 
 #include "WL_DEF.H"
+// LG3A (WL_PLAY.C): every change of areabyplayer sets it (ConnectAreas,
+// InitAreas, InitDoorList: RecursiveConnect runs only inside ConnectAreas)
+extern	byte	__far	lg3dirty;
+#define	LG3DIRTY()	(lg3dirty = 1)
 
 /*
 =============================================================================
@@ -306,7 +310,7 @@ void RecursiveConnect (int areanumber)
 
 void ConnectAreas (void)
 {
-	memset (areabyplayer,0,sizeof(areabyplayer));
+	memset (areabyplayer,0,sizeof(areabyplayer)); LG3DIRTY ();
 	areabyplayer[player->areanumber] = true;
 	RecursiveConnect (player->areanumber);
 }
@@ -314,7 +318,7 @@ void ConnectAreas (void)
 
 void InitAreas (void)
 {
-	memset (areabyplayer,0,sizeof(areabyplayer));
+	memset (areabyplayer,0,sizeof(areabyplayer)); LG3DIRTY ();
 	areabyplayer[player->areanumber] = true;
 }
 
@@ -330,7 +334,7 @@ void InitAreas (void)
 
 void InitDoorList (void)
 {
-	memset (areabyplayer,0,sizeof(areabyplayer));
+	memset (areabyplayer,0,sizeof(areabyplayer)); LG3DIRTY ();
 	_fmemset (areaconnect,0,sizeof(areaconnect));
 
 	lastdoorobj = &doorobjlist[0];

@@ -1315,94 +1315,18 @@ boolean SP2TransformTile (int tx, int ty, int *dispx, int *dispheight);
 void SP3DrawVis (int n);
 #pragma aux SP3DrawVis "_*" parm [ax] modify [ax bx cx dx si di es];
 
+//
+// SP5D: this function's work in assembly (WL_SC_A.ASM, SP5_DS.INC): the
+// statics loop (SP2B's sentinel, SP4B's scan), the actors loop (SP2NextActor), the same writes
+// and calls (TransformTile, GetBonus, TransformActor, CalcRotate) in the same order, visptr,
+// then SP3DrawVis.
+//
+void SP5Scaleds (void);
+#pragma aux SP5Scaleds "_*" modify [ax bx cx dx si di es];
+
 void DrawScaleds (void)
 {
-	int 		i,j,numvisable,height;
-	byte		*tilespot,*visspot;
-	unsigned	spotloc;
-	statobj_t	*statptr,*last;
-	objtype		*obj;
-	visobj_t	*vp,*vmax,*t;
-	visobj_t	*order[MAXVISABLE];
-	byte		stamp = spotstamp;
-	byte		*sentspot;
-
-	vp = &vislist[0];
-	vmax = &vislist[MAXVISABLE-1];
-	last = laststatobj;				// GetBonus does not change it
-
-//
-// place static objects
-//
-	if (last != &statobjlist[MAXSTATS])
-	{
-		sentspot = last->visspot;
-		last->visspot = &spotstamp;			// the sentinel: its "tile" holds the stamp
-	}
-	for (statptr = &statobjlist[0] ; statptr != last ; statptr++)
-	{
-		if (last != &statobjlist[MAXSTATS])
-			statptr = SP2NextStatic (statptr,stamp);	// stops at last at the latest
-		else
-		statptr = NextVisStatic (statptr,last,stamp);	// skip the statics not visable
-		if (statptr == last)
-			break;
-
-		if ((vp->shapenum = statptr->shapenum) == -1)
-			continue;						// object has been deleted
-
-		if (TransformTile (statptr->tilex,statptr->tiley
-			,&vp->viewx,&vp->viewheight) && statptr->flags & FL_BONUS)
-		{
-			GetBonus (statptr);
-			continue;
-		}
-
-		if (!vp->viewheight)
-			continue;						// to close to the object
-
-		if (vp < vmax)						// don't let it overflow
-			vp++;
-	}
-	if (last != &statobjlist[MAXSTATS])
-		last->visspot = sentspot;
-
-//
-// place active objects
-//
-	for (obj = player ; (obj = SP2NextActor (obj,stamp)) != NULL ; )
-	{
-		vp->shapenum = obj->state->shapenum;	// (nonzero, and the tiles are seen)
-		{
-			obj->active = true;
-			TransformActor (obj);
-			if (!obj->viewheight)
-				continue;						// too close or far away
-
-			vp->viewx = obj->viewx;
-			vp->viewheight = obj->viewheight;
-			if (vp->shapenum == -1)
-				vp->shapenum = obj->temp1;	// special shape
-
-			if (obj->state->rotate)
-				vp->shapenum += CalcRotate (obj);
-
-			if (vp < vmax)					// don't let it overflow
-				vp++;
-			obj->flags |= FL_VISABLE;
-		}
-	}
-	visptr = vp;
-
-//
-// draw from back to front: stable sort by viewheight, ascending
-//
-	numvisable = vp-&vislist[0];
-
-	if (!numvisable)
-		return;									// no visable objects
-
-	SP3DrawVis (numvisable);
+	SP5Scaleds ();
 }
 
 //==========================================================================

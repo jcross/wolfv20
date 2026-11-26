@@ -878,27 +878,90 @@ PM_GetPageAddress(int pagenum)
 //	PML_GiveLRUPage() - Returns the page # of the least recently used
 //		present & unlocked main/EMS page (or main page if mainonly is true)
 //
+/*
+	LG3E: the LRU search in one assembly loop. With digitized sound a
+	sound page is loaded into main memory (mainonly) once the main blocks are used: the C loop
+	tested every one of ChunksInFile pages (663 in WL6) with a far pointer and a long compare,
+	about 200 clocks a page, 131K clocks a call. The same test here: a page qualifies when
+	lastHit < last (unsigned 32-bit, as C compares the longword with the long; last starts at
+	MAXLONG and takes each qualifying page's lastHit), it is present (emsPage or mainPage not
+	-1; with mainonly, mainPage not -1, which implies it), and locked == pml_Unlocked (0); the
+	last qualifying page is the answer, -1 when there is none. The tests only read, so their
+	order does not matter; the commonest reason to skip a page (not in main memory, or with
+	mainonly not present) comes first. The answer is kept as CX (the pages left) at that page:
+	lru = ChunksInFile - CX. PageListStruct (ID_PM.H): locked 8, emsPage 10, mainPage 12,
+	lastHit 14, 18 bytes (LG3EOffsets).
+*/
+#include <stddef.h>
+typedef char LG3EOffsets[(offsetof(PageListStruct,locked) == 8 && offsetof(PageListStruct,emsPage) == 10
+	&& offsetof(PageListStruct,mainPage) == 12 && offsetof(PageListStruct,lastHit) == 14
+	&& sizeof(PageListStruct) == 18 && sizeof(((PageListStruct *)0)->locked) == 2
+	&& pml_Unlocked == 0 && MAXLONG == 0x7fffffffL) ? 1 : -1];
+
+int LG3LRU (int mainonly);
+#pragma aux LG3LRU =						\
+	"les bx,PMPages"						\
+	"mov cx,ChunksInFile"					\
+	"mov di,0ffffh"							\
+	"mov dx,7fffh"							\
+	"xor si,si"								\
+	"jcxz lrudone"							\
+	"test ax,ax"							\
+	"jz lruany"								\
+"lrumain:"									\
+	"cmp word ptr es:[bx+12],-1"			\
+	"jne lrumtest"							\
+"lrumnext:"									\
+	"add bx,18"								\
+	"loop lrumain"							\
+	"jmp short lrudone"						\
+"lrumtest:"									\
+	"cmp es:[bx+16],dx"						\
+	"ja lrumnext"							\
+	"jb lrumlow"							\
+	"cmp es:[bx+14],di"						\
+	"jae lrumnext"							\
+"lrumlow:"									\
+	"cmp word ptr es:[bx+8],0"				\
+	"jne lrumnext"							\
+	"mov di,es:[bx+14]"						\
+	"mov dx,es:[bx+16]"						\
+	"mov si,cx"								\
+	"jmp short lrumnext"					\
+"lruany:"									\
+	"cmp word ptr es:[bx+10],-1"			\
+	"jne lruatest"							\
+	"cmp word ptr es:[bx+12],-1"			\
+	"jne lruatest"							\
+"lruanext:"									\
+	"add bx,18"								\
+	"loop lruany"							\
+	"jmp short lrudone"						\
+"lruatest:"									\
+	"cmp es:[bx+16],dx"						\
+	"ja lruanext"							\
+	"jb lrualow"							\
+	"cmp es:[bx+14],di"						\
+	"jae lruanext"							\
+"lrualow:"									\
+	"cmp word ptr es:[bx+8],0"				\
+	"jne lruanext"							\
+	"mov di,es:[bx+14]"						\
+	"mov dx,es:[bx+16]"						\
+	"mov si,cx"								\
+	"jmp short lruanext"					\
+"lrudone:"									\
+	"mov ax,-1"								\
+	"test si,si"							\
+	"jz lruend"								\
+	"mov ax,ChunksInFile"					\
+	"sub ax,si"								\
+"lruend:"									\
+	parm [ax] value [ax] modify exact [ax bx cx dx si di es];
 int
 PML_GiveLRUPage(boolean mainonly)
 {
-	int				i,lru;
-	long			last;
-	PageListStruct	far *page;
-
-	for (i = 0,page = PMPages,lru = -1,last = MAXLONG;i < ChunksInFile;i++,page++)
-	{
-		if
-		(
-			(page->lastHit < last)
-		&&	((page->emsPage != -1) || (page->mainPage != -1))
-		&& 	(page->locked == pml_Unlocked)
-		&&	(!(mainonly && (page->mainPage == -1)))
-		)
-		{
-			last = page->lastHit;
-			lru = i;
-		}
-	}
+	int				lru = LG3LRU (mainonly);
 
 	if (lru == -1)
 		Quit("PML_GiveLRUPage: LRU Search failed");

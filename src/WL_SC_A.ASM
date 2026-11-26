@@ -276,13 +276,24 @@ _SP2NextActor:
 	push	es
 	push	ds
 	pop	es							; ES = DGROUP (spotvis) for scasb
+	cmp	bx,[_player]
+	jne	short .next					; (DrawScaleds' first call starts at the player)
+	call	sp5aset					; this frame's half-plane
 .next:
 	mov	bx,[bx+OB_NEXT]
 	test	bx,bx
 	jz	short .ret					; the end of the list
-	mov	si,[bx+OB_TILEX]
-	shl	si,6
-	add	si,[bx+OB_TILEY]			; spotloc = (tilex<<6)+tiley
+	mov	si,[bx+OB_TILEX]			; SP5A: the frame's monotone axis (tilex or tiley)
+sp5a_o1	equ	$-1
+	cmp	si,byte 0					; its bound
+sp5a_b	equ	$-1
+	jle	short .fail					; (jle or jge) beyond it: none of the nine tiles is seen
+sp5a_j	equ	$-2
+	mov	di,[bx+OB_TILEY]			; the other axis
+sp5a_o2	equ	$-1
+	shl	si,6						; (shl di,6 when SI holds tiley)
+sp5a_sh	equ	$-2
+	add	si,di						; spotloc = (tilex<<6)+tiley
 	lea	di,[si+_spotvis-65]
 	scasb							; (tx-1, ty-1)
 	je	short .m65
@@ -358,6 +369,117 @@ _SP2NextActor:
 	cmp	byte [si+_tilemap+65],0
 	je	short .seen
 	jmp	short .fail					; (the last tile: a wall)
+
+;
+; SP5A: an actor whose nine tiles all lie beyond a half-plane that this
+; frame's rays never enter fails the nine-tile test; the scan rejects it after one compare (and
+; treats it as failing: FL_VISABLE as above). A ray of fine angle a (0..3599 as AsmRefresh
+; normalizes it) steps its tiles with xtilestep = +1 in quadrants 0 and 3, -1 in 1 and 2, and
+; ytilestep = -1 in 0 and 1, +1 in 2 and 3, from the focal tile on: every tile it marks has
+; x >= focaltx (xtilestep +1) or x <= focaltx (-1), y <= focalty (-1) or y >= focalty (+1). The
+; frame's rays have the angles midangle + pixelangle[x], within midangle -+ pixelangle[0], so
+; the quadrants of those two ends bound every ray's (pixelangle[0] < 900: they are the same or
+; adjacent, and two adjacent quadrants share one axis's step). With xtilestep +1 for every ray
+; no tile left of focaltx is marked this frame, and an actor with tilex <= focaltx-2 has none of
+; its nine tiles seen; likewise the three other half-planes. One axis is tested (X when both
+; are monotone). Checked on every DrawScaleds call of the four demos.
+;
+extern	_player			;objtype *
+extern	_midangle		;int
+extern	_pixelangle		;int [MAXVIEWWIDTH]
+extern	_focaltx		;int
+extern	_focalty		;int
+
+OP_JLE		equ	7eh
+OP_JGE		equ	7dh
+
+sp5aset:							; BX = the player, AL = the stamp: both kept
+	push	ax
+	push	cx
+	push	dx
+	mov	si,[_midangle]
+	mov	di,si
+	mov	cx,[_pixelangle]			; pixelangle[0], the largest
+	sub	si,cx						; the first ray's angle
+	add	di,cx						; the last ray's angle
+	call	sp5quad
+	xchg	si,di
+	call	sp5quad						; SI = the last ray's quadrant, DI = the first's
+	lea	ax,[si+1]
+	lea	cx,[di+1]
+	xor	cx,ax
+	test	cl,2						; (q+1)&2: xtilestep -1 (quadrants 1 and 2)
+	jnz	.y							; the rays' x steps differ: Y
+	mov	byte [cs:sp5a_o1],OB_TILEX
+	mov	byte [cs:sp5a_o2],OB_TILEY
+	mov	byte [cs:sp5a_sh],0e6h		; shl si,6
+	mov	dx,[_focaltx]
+	test	al,2
+	jnz	.minus						; xtilestep -1: marks x <= focaltx
+	jmp	short .plus					; xtilestep +1: marks x >= focaltx
+.y:
+	mov	ax,si
+	xor	ax,di
+	test	al,2						; q&2: ytilestep +1 (quadrants 2 and 3)
+	jnz	.none						; (never: adjacent quadrants share an axis)
+	mov	byte [cs:sp5a_o1],OB_TILEY
+	mov	byte [cs:sp5a_o2],OB_TILEX
+	mov	byte [cs:sp5a_sh],0e7h		; shl di,6
+	mov	dx,[_focalty]
+	test	si,2
+	jz	.minus						; ytilestep -1: marks y <= focalty
+.plus:								; marks at >= f: reject t <= f-2
+	dec	dx
+	dec	dx
+	mov	al,OP_JLE
+	jmp	short .set
+.minus:								; marks at <= f: reject t >= f+2
+	inc	dx
+	inc	dx
+	mov	al,OP_JGE
+.set:
+	cmp	dx,127						; (a bound that does not fit the compare's byte: none)
+	jg	.none
+	cmp	dx,-128
+	jl	.none
+	mov	[cs:sp5a_b],dl
+	mov	[cs:sp5a_j],al
+	jmp	short .ret
+.none:								; no rejection: tile <= -128 never holds
+	mov	byte [cs:sp5a_o1],OB_TILEX
+	mov	byte [cs:sp5a_o2],OB_TILEY
+	mov	byte [cs:sp5a_sh],0e6h
+	mov	byte [cs:sp5a_b],-128
+	mov	byte [cs:sp5a_j],OP_JLE
+.ret:
+	pop	dx
+	pop	cx
+	pop	ax
+	ret
+
+sp5quad:							; SI = the quadrant (0..3) of the fine angle SI
+									; (AsmRefresh: +3600 below 0, -3600 from 3600 on); changes CX
+	test	si,si
+	jns	.p
+	add	si,3600
+.p:
+	cmp	si,3600
+	jb	.n
+	sub	si,3600
+.n:
+	mov	cx,si
+	xor	si,si
+	cmp	cx,900
+	jb	.q
+	inc	si
+	cmp	cx,1800
+	jb	.q
+	inc	si
+	cmp	cx,2700
+	jb	.q
+	inc	si
+.q:
+	ret
 
 
 ;=============================================================================================
@@ -459,11 +581,26 @@ sp3scale:
 	jz	short .ret					; too far away
 	cmp	si,[_maxscale]
 	ja	short .ret					; too close
+	mov	di,si						; SP5B: DI = scale
 	shl	si,1
 	mov	cx,[_scaledirectory+si]		; the scaler
 	mov	es,ax
 	cmp	word [es:0],0				; shape->leftpix
 	je	short .c0
+	;
+	; SP5B: what _ScaleShapeA sends to SP2D's single run (scale at most 32
+	; and below stepbytwo, leftpix < 31; not simple) goes straight to sp5pix (SP4_DR.INC), the
+	; copy of this sprite's detail (T76: by the height, as below)
+	;
+	cmp	di,32
+	ja	short .gen
+	cmp	di,[_stepbytwo]
+	jge	short .gen
+	mov	si,[es:0]					; leftpix
+	cmp	si,31
+	jae	short .gen
+	jmp	sp5pix
+.gen:
 	xor	si,si
 	push	si						; simple = 0
 	push	cx						; scalerseg
@@ -481,3 +618,5 @@ sp3scale:
 	ret
 
 %include "SP4_XF.INC"				; SP4A: SP2C's transforms in registers
+
+%include "SP5_DS.INC"				; SP5D: DrawScaleds in assembly

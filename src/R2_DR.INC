@@ -80,8 +80,7 @@ OP_DECBX	equ	04bh
 OP_INCBP	equ	045h
 OP_DECBP	equ	04dh
 
-%define R2N 16
-%define R3N 64				; R3A: the furthest a predicted end may be from lo (the record stack)
+%define R3N 127				; R6A: R4C's binary lifting (64 .. 1) reaches lo+127
 
 ; a cast record (castray's result, in place on the record stack)
 REC_FACE	equ	0		; word: tile ((x<<6)+y) | quadrant<<12 | FACE_H | FACE_TAINT
@@ -180,6 +179,26 @@ _AsmRefresh:
 	push	di
 	push	bp
 	call	_R5EPatch					; R5E: this frame's bufferofs and maxscaleshl2 into ScalePost
+	call	r6cpatch					; R6C: the in-place chdivs' mindist and heightnumerator
+;
+; R6D: 4 * pixelangle in CS (r6pa4), for the finetangent indices of the
+; fills, the edge walk's search, r3probe and R5P's cap and test. CalcProjection (WL_MAIN.C) is
+; pixelangle's only writer and makes it from viewwidth alone (focal = FOCALLENGTH), so the table
+; is made again only when viewwidth is not the one it was made for (r6paw; 0: none yet)
+;
+	mov	cx,[_viewwidth]
+	cmp	cx,[cs:r6paw]
+	je	.r6dok
+	mov	[cs:r6paw],cx
+	xor	si,si
+.r6dpa:
+	mov	ax,[_pixelangle+si]
+	shl	ax,2
+	mov	[cs:r6pa4+si],ax
+	inc	si
+	inc	si
+	loop	.r6dpa
+.r6dok:
 
 ;
 ; T09: the rays mark spotvis with this frame's stamp: patch the immediate byte of the two marks
@@ -476,8 +495,7 @@ _AsmRefresh:
 	push	bx
 	mov	bx,ax
 	shl	bx,1
-	mov	dx,[_pixelangle+bx]
-	shl	dx,2
+	mov	dx,[cs:r6pa4+bx]		; R6D: 4 * pixelangle
 	neg	dx							; (S)
 	mov	bx,[cs:r5pvar]
 	add	dx,[cs:r4Ktab+bx]
@@ -630,6 +648,7 @@ r3next:
 	cmp	byte [cs:r2stack+REC_KIND],1	; R5B: lo's record is the stack's bottom here
 	ja	.span						; a door: R2's span
 	call	r3pred						; AX = the last column of lo's face's tile
+.pend:
 	cmp	ax,[cs:r2lo]
 	je	.one
 	cmp	ax,[cs:r3last]
@@ -642,10 +661,8 @@ r3next:
 	inc	ax
 	ret
 .span:
-	add	ax,R2N
-	cmp	ax,cx
-	jle	.ok
-	mov	ax,cx
+	call	r6edoor						; R6E: AX = the last column of lo's door face
+	jmp	short .pend
 .ok:
 	ret
 
@@ -661,7 +678,7 @@ r3split:
 	cmp	byte [cs:bx+REC_KIND],1
 	ja	.r2f
 	cmp	cx,[cs:r2loface]
-	je	.r2f						; the same face, another door passed
+	je	.r6f						; the same face, another door passed (R6F: perhaps one door tile)
 	cmp	ax,[cs:r3sfirst]
 	jne	.find
 	cmp	cx,[cs:r3sface]
@@ -686,6 +703,20 @@ r3split:
 	mov	ax,dx						; (at least lo+1)
 .ok:
 	ret
+.r6f:
+	push	bx
+	push	ax
+	call	r6fdoor						; CF = 0: AX = the last column of lo's side of the door tile
+	pop	cx							; (top's column)
+	pop	bx
+	jc	.r2fax
+	cmp	ax,[cs:r2lo]
+	ja	.ok
+	mov	ax,[cs:r2lo]
+	inc	ax							; lo is the last on its side: lo+1
+	ret
+.r2fax:
+	mov	ax,cx
 .r2f:
 	jmp	planesplit
 
@@ -767,8 +798,7 @@ r3probe:
 	push	ax
 	mov	si,ax
 	shl	si,1
-	mov	bx,[_pixelangle+si]
-	shl	bx,2
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
 	mov	ax,[cs:r3smask]
 	xor	bx,ax
 	sub	bx,ax
@@ -884,14 +914,36 @@ r3probe:
 	lea	si,[bp+2*%2]
 	cmp	si,cx
 	ja	%%out
-	mov	bx,[_pixelangle+si]
-	shl	bx,2
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
 %if %1
 	neg	bx
 %endif
 	add	bx,di
 	cmp	bx,4*DEG90
 	jae	%%out						; outside the quadrant's 900 entries
+	cmp	[es:bx+2],dx
+	jne	%%c
+	cmp	[es:bx],ax
+%%c:
+%if %1
+	ja	%%out						; S: out when F > q
+%else
+	jb	%%out						; out when F < q
+%endif
+	mov	bp,si
+%%out:
+%endmacro
+; R6STEP S, d (R6B): R4STEP without the quadrant test, for a search whose columns are all inside
+; the quadrant (R5TAIL tests the last one)
+%macro R6STEP 2
+	lea	si,[bp+2*%2]
+	cmp	si,cx
+	ja	%%out
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
+%if %1
+	neg	bx
+%endif
+	add	bx,di
 	cmp	[es:bx+2],dx
 	jne	%%c
 	cmp	[es:bx],ax
@@ -1011,8 +1063,7 @@ r5ptab:		dw	r5pv0, r5pv1, r5pv2, r5pv3, r5pv4, r5pv5, r5pv6, r5pv7
 %endif
 	mov	bx,[cs:r2lo]
 	shl	bx,1
-	mov	bx,[_pixelangle+bx]
-	shl	bx,2
+	mov	bx,[cs:r6pa4+bx]		; R6D: 4 * pixelangle
 %if R5S
 	neg	bx
 %endif
@@ -1169,23 +1220,15 @@ r5tail%1:
 	or	bp,bp
 	jz	.norm
 .sh:
-	shr	bp,1
-	rcr	di,1
-	shr	dx,1
+	shr	dx,1						; R6B: X first, then P: RCR keeps the ZF of SHR BP
 	rcr	ax,1
 	rcr	cx,1
-	or	bp,bp
+	shr	bp,1
+	rcr	di,1
 	jnz	.sh
 .norm:
-	or	di,di
-	jz	.inf						; P = 0: t = 0, every column is in
-	mov	bx,ax
-	mov	ax,dx
-	xor	dx,dx
-	div	di
-	or	ax,ax
-	jnz	.inf						; q >= 2^32
-	mov	ax,bx
+	cmp	dx,di
+	jae	.inf						; R6B: q >= 2^32 (and P = 0) without the first DIV
 	div	di
 	mov	bx,ax
 	mov	ax,cx
@@ -1196,13 +1239,34 @@ r5tail%1:
 	mov	bx,ax
 .q:
 	mov	dx,bx						; DX:AX = q
-	mov	bx,SEG _finetangent
-	mov	es,bx
 	mov	di,si						; DI = K
 	mov	bp,[cs:r2lo]
 	shl	bp,1						; BP = 2*a
 	mov	cx,[cs:r3last]
 	shl	cx,1
+;
+; R6B: the finetangent index is monotone in the column, and lo's is in the quadrant, so when
+; r3last's is too every column searched is: the search without R4STEP's quadrant test (R6STEP)
+;
+	mov	si,cx
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
+%if %1
+	neg	bx
+%endif
+	add	bx,di
+	cmp	bx,4*DEG90
+	jb	.fast
+	jmp	.slow
+.fast:
+%assign d 64
+%rep 7
+	R6STEP	%1, d
+%assign d d/2
+%endrep
+	mov	ax,bp
+	shr	ax,1
+	ret
+.slow:
 %assign d 64
 %rep 7
 	R4STEP	%1, d
@@ -1301,6 +1365,172 @@ r3start:
 	jmp	short .bis
 .done:
 	ret
+
+;----------------------------------------------------------------------------
+; R6E: r6edoor, the edge walk for a door. R2 cast lo+R2N after an untainted
+; door lo (a span); that cast usually lands past the door, on its frame or the wall beside it, and
+; the splits then look for the boundary. Here the end of lo's door face is predicted as r3pred
+; predicts a wall's: the last column, lo .. r3last, whose ray (as if nothing were in the way)
+; crosses the door's plane inside the door: P half a tile beyond the wall's (the DDA's half step,
+; to a 2^-16 tile), the bound the tile's far edge, or Y + doorposition when the walk goes to lower
+; intercepts (the door covers its tile's fractions doorposition .. FFFFh). Only the next cast
+; changes: a door fill is still R2G's, between two casts on one door face.
+; Out: AX. Uses AX BX CX DX SI DI BP ES (r3face's stores: none that a door's fill reads)
+;----------------------------------------------------------------------------
+r6edoor:
+	mov	ax,[cs:r2lo]
+	mov	cx,[cs:r2loface]
+	call	r3face						; BP = k, DI = xp; r3base, r3Y, r3smask, r3nmask, r3K
+	add	di,8000h
+	adc	bp,0						; P at the door's plane
+	mov	bx,[cs:r2loface]
+	and	bx,0fffh
+	mov	bl,[_tilemap+bx]
+	and	bx,7fh						; the door
+	shl	bx,1
+	mov	cx,[_doorposition+bx]
+	mov	ax,[cs:r3base]
+	mov	dx,[cs:r3base+2]
+	sub	dx,[cs:r3Y]					; DX:AX = D = base - (Y<<16)
+	cmp	word [cs:r3nmask],0
+	jne	.sneg
+	neg	dx
+	neg	ax
+	sbb	dx,0						; s = +1: -D
+	cmp	word [cs:r3smask],0
+	je	.dp
+	inc	dx							; S: 2^16 - D (the tile's far edge)
+	jmp	short .x
+.dp:
+	add	ax,cx
+	adc	dx,0						; down to Y + doorposition: -D + dp
+	jmp	short .x
+.sneg:
+	cmp	word [cs:r3smask],0
+	je	.sn0
+	add	ax,1
+	adc	dx,0
+	sub	ax,cx
+	sbb	dx,0						; s = -1, S: down to Y + doorposition: D + 1 - dp
+	jmp	short .x
+.sn0:
+	sub	ax,0ffffh
+	sbb	dx,0						; s = -1: D - 0FFFFh (the tile's far edge)
+.x:
+	mov	si,[cs:r3K]
+	mov	bx,SEG _finetangent
+	mov	es,bx
+	cmp	word [cs:r3smask],0
+	je	.s0
+	jmp	r5tail1						; (returns to r3next)
+.s0:
+	jmp	r5tail0
+
+r6fdoor:
+	mov	dx,[cs:r2lodoor]
+	or	dx,dx
+	jz	.no
+	mov	si,[cs:bx+REC_DOOR]
+	or	si,si
+	jz	.no
+	xor	si,dx
+	test	si,0fffh | DOOR_V
+	jz	.one						; one door tile entered the same way
+.no:
+	stc
+	ret
+.one:
+	dec	ax
+	mov	[cs:r3last],ax				; the search ends at top-1 (r3last is r3next's, dead here)
+	mov	cx,dx
+	and	cx,0fffh					; the door tile
+	mov	ax,[cs:r2loface]
+	and	ax,3000h					; lo's quadrant
+	or	cx,ax
+	test	dx,DOOR_V
+	jnz	.v
+	or	cx,FACE_H					; a door across a row boundary: its plane is horizontal
+.v:
+	call	r3face						; BP = k, DI = xp; r3base, r3Y, r3smask, r3nmask, r3K
+	add	di,8000h
+	adc	bp,0						; P at the door's plane
+	mov	ax,[cs:r3base]
+	mov	dx,[cs:r3base+2]
+	sub	dx,[cs:r3Y]					; DX:AX = D = base - (Y<<16)
+	mov	bx,[cs:r3nmask]
+	mov	cx,[cs:r3smask]
+	test	byte [cs:r2lodoor+1],DOOR_BELOW>>8
+	jnz	.below
+	test	byte [cs:r2lodoor+1],DOOR_ABOVE>>8
+	jnz	.above
+;
+; lo's crossing is in the tile: to the tile's far edge (r3pred's X)
+;
+	or	bx,bx
+	jnz	.in1
+	neg	dx
+	neg	ax
+	sbb	dx,0						; s = +1: -D
+	jcxz	.go
+	inc	dx							; S: 2^16 - D
+	jmp	short .go
+.in1:
+	jcxz	.in10
+	add	ax,1
+	adc	dx,0						; s = -1, S: D + 1
+	jmp	short .go
+.in10:
+	sub	ax,0ffffh
+	sbb	dx,0						; s = -1: D - 0FFFFh
+	jmp	short .go
+;
+; below the tile (lower intercepts): the walk goes up to its first value, Y<<16
+;
+.no2:
+	stc
+	ret
+.below:
+	cmp	bx,cx
+	je	.no2						; (s = +1 needs S, s = -1 not S)
+	or	bx,bx
+	jnz	.b1
+	neg	dx
+	neg	ax
+	sbb	dx,0						; s = +1, S: t < -D
+	jmp	short .go
+.b1:
+	add	ax,1
+	adc	dx,0						; s = -1: t >= D + 1
+	jmp	short .go
+;
+; above the tile: the walk goes down to its last value, (Y+1)<<16 - 1
+;
+.above:
+	cmp	bx,cx
+	jne	.no2						; (s = +1 needs not S, s = -1 S)
+	or	bx,bx
+	jnz	.a1
+	neg	dx
+	neg	ax
+	sbb	dx,0
+	inc	dx							; s = +1: t >= 2^16 - D
+	jmp	short .go
+.a1:
+	sub	ax,0ffffh
+	sbb	dx,0						; s = -1, S: t < D - 0FFFFh
+.go:
+	mov	si,[cs:r3K]
+	mov	bx,SEG _finetangent
+	mov	es,bx
+	call	.tail
+	clc
+	ret
+.tail:
+	cmp	word [cs:r3smask],0
+	je	.t0
+	jmp	r5tail1
+.t0:
+	jmp	r5tail0
 
 ;----------------------------------------------------------------------------
 ; emitlo: the record at CS:BX becomes lo (r2lo, r2loface); emit its column: the wall Hit* here
@@ -1803,6 +2033,104 @@ chdiv:
 	times	(..@r3bhnend-..@r3bhn2)-3 db 0
 	times	3-(..@r3bhnend-..@r3bhn2) db 0
 
+%macro R6CHDIV 1
+%1 %+ _md2:
+	cmp	cx,strict word 0			; patched: mindist's high word (if (nx<mindist), signed)
+	jg	%%ok
+	jl	%%min
+%1 %+ _md0:
+	cmp	bx,strict word 0			; patched: its low word
+	jae	%%ok
+%%min:
+	mov	bx,[_mindist]
+	mov	cx,[_mindist+2]
+%%ok:
+	mov	bl,bh
+	mov	bh,cl						; bx = the word at nx+1
+%1 %+ _hn0:
+	mov	ax,strict word 0			; patched: heightnumerator
+%1 %+ _hn2:
+	mov	dx,strict word 0
+%%hnend:
+	idiv	bx
+	times	(%1 %+ _md0-%1 %+ _md2)-8 db 0		; cmp cx,imm16 (imm at +2) + jg + jl
+	times	8-(%1 %+ _md0-%1 %+ _md2) db 0
+	times	(%%min-%1 %+ _md0)-6 db 0			; cmp bx,imm16 (imm at +2) + jae
+	times	6-(%%min-%1 %+ _md0) db 0
+	times	(%1 %+ _hn2-%1 %+ _hn0)-3 db 0		; mov ax,imm16 / mov dx,imm16 (imm at +1)
+	times	3-(%1 %+ _hn2-%1 %+ _hn0) db 0
+	times	(%%hnend-%1 %+ _hn2)-3 db 0
+	times	3-(%%hnend-%1 %+ _hn2) db 0
+%endmacro
+
+; r6cpatch (AsmRefresh, once a frame): AX BX CX SI
+r6cpatch:
+	mov	ax,[_mindist]
+	cmp	ax,[cs:r6cval]
+	jne	.patch
+	mov	ax,[_mindist+2]
+	cmp	ax,[cs:r6cval+2]
+	jne	.patch
+	mov	ax,[_heightnumerator]
+	cmp	ax,[cs:r6cval+4]
+	jne	.patch
+	mov	ax,[_heightnumerator+2]
+	cmp	ax,[cs:r6cval+6]
+	jne	.patch
+	ret
+.patch:
+	mov	si,r6csites
+	mov	cx,R6CN
+.site:
+	mov	bx,[cs:si]
+	mov	ax,[_mindist+2]
+	mov	[cs:bx],ax
+	mov	bx,[cs:si+2]
+	mov	ax,[_mindist]
+	mov	[cs:bx],ax
+	mov	bx,[cs:si+4]
+	mov	ax,[_heightnumerator]
+	mov	[cs:bx],ax
+	mov	bx,[cs:si+6]
+	mov	ax,[_heightnumerator+2]
+	mov	[cs:bx],ax
+	add	si,8
+	loop	.site
+	mov	ax,[_mindist]
+	mov	[cs:r6cval],ax
+	mov	ax,[_mindist+2]
+	mov	[cs:r6cval+2],ax
+	mov	ax,[_heightnumerator]
+	mov	[cs:r6cval+4],ax
+	mov	ax,[_heightnumerator+2]
+	mov	[cs:r6cval+6],ax
+	ret
+
+	align	2
+r6cval:		dw	0, 0, 0, 0			; the values the copies hold: mindist, heightnumerator (none yet)
+; per copy: mindist's high word, its low word, heightnumerator's low word, its high word
+%macro R6CSITE 1
+	dw	%1 %+ _md2+2, %1 %+ _md0+2, %1 %+ _hn0+1, %1 %+ _hn2+1
+%endmacro
+r6csites:
+	R6CSITE	fill_v0
+	R6CSITE	fill_v1
+	R6CSITE	fill_v2
+	R6CSITE	fill_v3
+	R6CSITE	fill_h0
+	R6CSITE	fill_h1
+	R6CSITE	fill_h2
+	R6CSITE	fill_h3
+	R6CSITE	fill_pv0
+	R6CSITE	fill_pv1
+	R6CSITE	fill_pv2
+	R6CSITE	fill_pv3
+	R6CSITE	fill_ph0
+	R6CSITE	fill_ph1
+	R6CSITE	fill_ph2
+	R6CSITE	fill_ph3
+R6CN		equ	16
+
 ;----------------------------------------------------------------------------
 ; fillgap: fill columns r2lo+1 .. AX-1 on lo's face (r2loface), without a DDA (T05's)
 ;----------------------------------------------------------------------------
@@ -2160,8 +2488,7 @@ r3dgy:
 	jb	%%col
 	ret
 %%col:
-	mov	bx,[_pixelangle+si]
-	shl	bx,2
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
 %if %3
 	neg	bx
 %endif
@@ -2321,7 +2648,7 @@ r3dgy:
 	neg	bx
 	sbb	cx,0						; nx = gxt - gyt
 %endif
-	call	chdiv
+	R6CHDIV	%1						; R6C: chdiv in place
 %else
 	mov	[cs:t05tex],ax
 	mov	ax,bx
@@ -2429,8 +2756,7 @@ r3dgy:
 	jb	%%col
 	ret
 %%col:
-	mov	bx,[_pixelangle+si]
-	shl	bx,2
+	mov	bx,[cs:r6pa4+si]		; R6D: 4 * pixelangle
 %if %3
 	neg	bx
 %endif
@@ -2506,7 +2832,7 @@ r3dgy:
 %1 %+ _r:
 	cmp	dx,strict word 0			; patched: the tile (its coordinate along the plane) of the last column
 %%rend:
-	jne	%%tile
+	jne	%%tilet						; (R6C: by a jump below, so that this one stays short)
 %%tex:
 %if %5
 	not	ax							; 0fc0h - ((I>>4)&0fc0h) = ((~I)>>4)&0fc0h
@@ -2519,6 +2845,8 @@ r3dgy:
 	mov	ax,[_wallheight+si-2]
 	mov	[_wallheight+si],ax			; wallheight[pixx] = wallheight[pixx-1]
 	jmp	%1
+%%tilet:
+	jmp	%%tile
 %%new:
 	push	ax							; the texture
 	mov	ax,bx
@@ -2545,7 +2873,7 @@ r3dgy:
 	neg	bx
 	sbb	cx,0						; nx = gxt - gyt
 %endif
-	call	chdiv
+	R6CHDIV	%1						; R6C: chdiv in place
 	mov	[_wallheight+si],ax
 	push	di
 	call	_ScalePost					; near (T08): keeps SI BP
@@ -3442,6 +3770,8 @@ t06ytile0	dw	0			; focalty+ytilestep
 c1xts		dw	0			; the quadrant's xtilestep, ytilestep (the hit guards)
 c1yts		dw	0
 r2quad		dw	0			; the quadrant << 12 (doorrec's face)
+r6paw		dw	0			; R6D: the viewwidth r6pa4 was made for (0: none yet)
+r6pa4:		times 320 dw 0		; R6D: 4 * pixelangle[column] (MAXVIEWWIDTH, WL_DEF.H)
 r2stack:	times STACKRECS*RECSIZE db 0
 r2sp		dw	0			; the next free record
 r2recp		dw	0			; the record castray writes

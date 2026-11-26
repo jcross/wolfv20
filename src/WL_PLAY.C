@@ -1,6 +1,10 @@
 // WL_PLAY.C
 
 #include "WL_DEF.H"
+// LG3A: set by every change of the actor list (InitActorList, GetNewActor,
+// RemoveObj) and of areabyplayer (WL_ACT1.C); PlayLoop's walk then builds its cache again
+byte	__far	lg3dirty = 1;
+#define	LG3DIRTY()	(lg3dirty = 1)
 
 
 /*
@@ -939,7 +943,7 @@ void InitActorList (void)
 	objfreelist = &objlist[0];
 	lastobj = NULL;
 
-	objcount = 0;
+	objcount = 0; LG3DIRTY ();
 
 //
 // give the player the first free spots
@@ -981,7 +985,7 @@ void GetNewActor (void)
 	new->active = false;
 	lastobj = new;
 
-	objcount++;
+	objcount++; LG3DIRTY ();
 }
 
 //===========================================================================
@@ -1025,7 +1029,7 @@ void RemoveObj (objtype *gone)
 	gone->prev = objfreelist;
 	objfreelist = gone;
 
-	objcount--;
+	objcount--; LG3DIRTY ();
 }
 
 /*
@@ -1512,6 +1516,341 @@ objtype *LG2NextActor (objtype *ob);
 "lg2done:"									\
 	parm [bx] value [bx] modify exact [ax bx dx si];
 
+/*
+	LG3B: the walk's DoActor. LG3A's walk calls DoActor only on actors
+	that have just passed its first test (LG3Need or LG2NextActor made it, on the same memory,
+	with nothing in between), so here DoActor's body runs without that test, as a function of
+	its own (far: LG3Fast's assembly calls it). Everything after the test is DoActor's (LG2B's form),
+	statement for statement.
+*/
+void LG3DoActor (objtype *ob);		// (far: LG3Fast calls it)
+void LG3DoActor (objtype *ob)
+{
+	if (!(ob->flags&(FL_NONMARK|FL_NEVERMARK)) )
+		actorat[ob->tilex][ob->tiley] = NULL;
+
+	if (!ob->ticcount)
+	{
+		if (ob->state->think)
+		{
+			ob->state->think (ob);
+			if (!ob->state)
+			{
+				RemoveObj (ob);
+				return;
+			}
+		}
+
+		if (ob->flags&FL_NEVERMARK)
+			return;
+
+		if ( (ob->flags&FL_NONMARK) && actorat[ob->tilex][ob->tiley])
+			return;
+
+		actorat[ob->tilex][ob->tiley] = ob;
+		return;
+	}
+
+	ob->ticcount-=tics;
+	while ( ob->ticcount <= 0)
+	{
+		if (ob->state->action)
+		{
+			ob->state->action (ob);
+			if (!ob->state)
+			{
+				RemoveObj (ob);
+				return;
+			}
+		}
+
+		ob->state = ob->state->next;
+
+		if (!ob->state)
+		{
+			RemoveObj (ob);
+			return;
+		}
+
+		if (!ob->state->tictime)
+		{
+			ob->ticcount = 0;
+			goto think;
+		}
+
+		ob->ticcount += ob->state->tictime;
+	}
+
+think:
+	if (ob->state->think)
+	{
+		ob->state->think (ob);
+		if (!ob->state)
+		{
+			RemoveObj (ob);
+			return;
+		}
+	}
+
+	if (ob->flags&FL_NEVERMARK)
+		return;
+
+	if ( (ob->flags&FL_NONMARK) && actorat[ob->tilex][ob->tiley])
+		return;
+
+	actorat[ob->tilex][ob->tiley] = ob;
+}
+#define	LG3DOACTOR(ob)	LG3DoActor (ob)
+/*
+	LG3A: the walk over the actor list with a cache. Of demo 0's 146
+	actors about 131 fail the walk's test every frame (active == ac_no and areabyplayer[area]
+	== 0) and LG2NextActor still reads each of them (about 150 clocks an actor). What decides
+	that test, and where it is written:
+	- the list (player, ->next): InitActorList, GetNewActor, RemoveObj (here) and nothing else
+	  (LoadTheGame reads *player over the links, after InitActorList);
+	- ob->areanumber: SpawnNewObj, SpawnStand (after GetNewActor), TryWalk (the actor's own
+	  move: only an actor that gets DoActor moves), the player's (WL_AGENT.C);
+	- areabyplayer[0..NUMAREAS-1]: ConnectAreas, InitAreas, InitDoorList (WL_ACT1.C), and
+	  LoadTheGame (between SetupGameLevel and InitActorList);
+	- ob->active: the spawns (after GetNewActor), SpawnPlayer, and the renderer, which sets it
+	  for every actor it sees (DrawScaleds), the one writer outside this file and WL_ACT1.C.
+	Every writer of the first three sets lg3dirty (LG3DIRTY). The walk then builds the cache as
+	it goes (LG3Rebuild: the walk of LG2A, which also records, for each actor at its turn,
+	whether it passed): the candidates (it passed, or its areanumber is NUMAREAS or more, so
+	the test reads memory past areabyplayer, which nothing here tracks) in list order, and the
+	idle actors (it failed: active == 0, areanumber < NUMAREAS, areabyplayer[areanumber] == 0).
+	While lg3dirty stays clear, an idle actor can only start to pass if its active word is set:
+	so every frame LG3IdleOK first checks that the idle actors' active words are all still 0
+	(a lodsw, an xchg and an or an actor: about 45 clocks), and the walk then visits the
+	candidates only, in list order, each tested as LG2NextActor tests it (LG3Need: the walk's
+	test, then LG2A's corpse test). That calls DoActor on the same actors in the same order as
+	LG2A's walk: the idle actors would fail its test at their turn. The tests only read. If a
+	DoActor sets lg3dirty (an actor removed or spawned, the list changed), the rest of the list
+	is walked as LG2A walks it, from ob->next (RemoveObj leaves gone->next), and the next frame
+	builds the cache again; so does a frame whose LG3IdleOK finds an active word set. Far data
+	(DGROUP is full); offsets as LG2Offsets checks them.
+*/
+static objtype	* __far	lg3cand[MAXACTORS + 1];	// the candidates, in list order, NULL-terminated
+static struct
+{
+	unsigned	n;						// the idle actors
+	objtype		*ob[MAXACTORS];
+} __far	lg3idle;
+
+// 0 when every idle actor's active word is still 0 (the OR of them all)
+unsigned LG3IdleOK (void);
+#pragma aux LG3IdleOK =						\
+	"mov ax,seg lg3idle"					\
+	"mov es,ax"								\
+	"mov cx,word ptr es:lg3idle"			\
+	"mov si,offset lg3idle+2"				\
+	"xor dx,dx"								\
+	"jcxz lg3iok"							\
+"lg3iwalk:"									\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"loop lg3iwalk"							\
+"lg3iok:"									\
+	value [dx] modify exact [ax bx cx dx si es];
+
+// nonzero when LG2A's walk would call DoActor on ob: the walk's test (active, else the word
+// areabyplayer[areanumber]), then LG2A's corpse test (LG2NextActor's lg2act)
+unsigned LG3Need (objtype *ob);
+#pragma aux LG3Need =						\
+	"xor ax,ax"								\
+	"cmp word ptr [bx],0"					\
+	"jne lg3act"							\
+	"mov al,byte ptr [bx+1ch]"				\
+	"mov si,ax"								\
+	"add si,si"								\
+	"cmp word ptr areabyplayer[si],0"		\
+	"je lg3no"								\
+"lg3act:"									\
+	"test byte ptr [bx+8],84h"				\
+	"je lg3yes"								\
+	"cmp word ptr [bx+2],0"					\
+	"jne lg3yes"							\
+	"mov si,word ptr [bx+6]"				\
+	"mov ax,word ptr [si+6]"				\
+	"or ax,word ptr [si+8]"					\
+	"jne lg3yes"							\
+	"test byte ptr [bx+8],4"				\
+	"jne lg3no"								\
+	"mov si,word ptr [bx+18h]"				\
+	"shl si,7"								\
+	"add si,word ptr [bx+1ah]"				\
+	"add si,word ptr [bx+1ah]"				\
+	"cmp word ptr actorat[si],0"			\
+	"jne lg3no"								\
+"lg3yes:"									\
+	"mov ax,1"								\
+	"jmp lg3end"							\
+"lg3no:"									\
+	"xor ax,ax"								\
+"lg3end:"									\
+	parm [bx] value [ax] modify exact [ax si];
+
+#define	LG3TEST()	0
+// the rest of the list from ob on, as LG2A walks it
+static void LG3Plain (objtype *ob)
+{
+	for (ob = LG2NextActor (ob);ob;ob = LG2NextActor (ob->next))
+		LG3DOACTOR (ob);
+}
+
+// LG2A's walk, building the cache (lg3dirty cleared first: a DoActor that sets it again leaves
+// the cache incomplete, and the rest of the list is walked plainly)
+static void LG3Rebuild (void)
+{
+	objtype	*ob;
+	unsigned	nc = 0,ni = 0;
+
+	lg3dirty = 0;
+	for (ob = player;ob;ob = ob->next)
+	{
+		if (ob->active || areabyplayer[ob->areanumber])
+		{
+			lg3cand[nc++] = ob;
+			if (LG3Need (ob))
+			{
+				LG3DOACTOR (ob);
+				if (LG3TEST () || lg3dirty)
+				{
+					LG3Plain (ob->next);
+					return;
+				}
+			}
+		}
+		else if (ob->areanumber >= NUMAREAS)
+			lg3cand[nc++] = ob;
+		else
+			lg3idle.ob[ni++] = ob;
+	}
+	lg3cand[nc] = NULL;
+	lg3idle.n = ni;
+}
+
+/*
+	LG3Fast: the walk with a valid cache, in one assembly sequence. 0: done; 2: the cache is to
+	be built (lg3dirty set, or an idle actor's active word set: LG3Rebuild walks the list);
+	1: a DoActor set lg3dirty, DX = that actor (the rest of the list from its ->next is walked
+	plainly). The idle check ORs the active words four a loop; then each candidate in order gets
+	LG3Need's tests (the same instructions, the object in BX, DI for the indexes) and, when they
+	pass, DoActor (LG3B: LG3DoActor) with AX = the actor. Watcom's functions keep every register
+	but AX (and ES): BX (the actor), SI (the next candidate) and CX/DX/DI survive the call.
+*/
+#define	LG3DOACTORASM	"call LG3DoActor"
+#define	LG3TASM
+#define	LG3FLOOP	"je lg3fnext"
+#define	LG3FEND		"jz lg3fend"
+unsigned long LG3Fast (void);
+#pragma aux LG3Fast =						\
+	"mov ax,seg lg3dirty"					\
+	"mov es,ax"								\
+	"cmp byte ptr es:lg3dirty,0"			\
+	"je lg3fidle"							\
+"lg3freb:"									\
+	"mov ax,2"								\
+	"jmp lg3fx"								\
+"lg3fidle:"									\
+	"mov ax,seg lg3idle"					\
+	"mov es,ax"								\
+	"mov cx,word ptr es:lg3idle"			\
+	"mov si,offset lg3idle+2"				\
+	"xor dx,dx"								\
+	"shr cx,1"								\
+	"jnc lg3fi2"							\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+"lg3fi2:"									\
+	"shr cx,1"								\
+	"jnc lg3fi4"							\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+"lg3fi4:"									\
+	"jcxz lg3fidone"						\
+"lg3filoop:"								\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"lods word ptr es:[si]"					\
+	"xchg ax,bx"							\
+	"or dx,word ptr [bx]"					\
+	"loop lg3filoop"						\
+"lg3fidone:"								\
+	"test dx,dx"							\
+	"jnz lg3freb"							\
+	"mov si,offset lg3cand"					\
+"lg3fnext:"									\
+	"mov ax,seg lg3cand"					\
+	"mov es,ax"								\
+	"lods word ptr es:[si]"					\
+	"test ax,ax"							\
+	LG3FEND									\
+	"mov bx,ax"								\
+	"cmp word ptr [bx],0"					\
+	"jne lg3fact"							\
+	"mov al,byte ptr [bx+1ch]"				\
+	"xor ah,ah"								\
+	"mov di,ax"								\
+	"add di,di"								\
+	"cmp word ptr areabyplayer[di],0"		\
+	"je lg3fnext"							\
+"lg3fact:"									\
+	"test byte ptr [bx+8],84h"				\
+	"je lg3fdo"								\
+	"cmp word ptr [bx+2],0"					\
+	"jne lg3fdo"							\
+	"mov di,word ptr [bx+6]"				\
+	"mov ax,word ptr [di+6]"				\
+	"or ax,word ptr [di+8]"					\
+	"jne lg3fdo"							\
+	"test byte ptr [bx+8],4"				\
+	"jne lg3fnext"							\
+	"mov di,word ptr [bx+18h]"				\
+	"shl di,7"								\
+	"add di,word ptr [bx+1ah]"				\
+	"add di,word ptr [bx+1ah]"				\
+	"cmp word ptr actorat[di],0"			\
+	"jne lg3fnext"							\
+"lg3fdo:"									\
+	"mov ax,bx"								\
+	LG3DOACTORASM							\
+	LG3TASM									\
+	"mov ax,seg lg3dirty"					\
+	"mov es,ax"								\
+	"cmp byte ptr es:lg3dirty,0"			\
+	LG3FLOOP								\
+	"mov dx,bx"								\
+	"mov ax,1"								\
+	"jmp lg3fx"								\
+"lg3fend:"									\
+	"xor ax,ax"								\
+"lg3fx:"									\
+	value [dx ax] modify [ax bx cx dx si di es];
+
+static void LG3Walk (void)
+{
+	unsigned long	r = LG3Fast ();
+
+	if ((word)r == 2)
+		LG3Rebuild ();
+	else if ((word)r == 1)
+		LG3Plain (((objtype *)(word)(r >> 16))->next);
+}
+
 
 
 void PlayLoop (void)
@@ -1562,9 +1901,8 @@ void PlayLoop (void)
 		{
 			objtype	*ob;
 
-			// LG2A: and over the actors DoActor would leave untouched (LG2NextActor, above)
-			for (ob = LG2NextActor (player);ob;ob = LG2NextActor (ob->next))
-				DoActor (ob);
+			// LG3A: LG2A's walk with a cache (LG3Walk, above)
+			LG3Walk ();
 			obj = NULL;
 		}
 
