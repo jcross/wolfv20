@@ -27,9 +27,11 @@
 ; The order of the columns within a sprite changes (planes, left half left to right); a sprite's
 ; columns are disjoint and every column gets the same bytes, so the frame is the same.
 
+%ifndef T76LATER					; (T76.INC: declared by the first copy)
 extern	_viewwidth		;WORD
 extern	_wallheight		;WORD [MAXVIEWWIDTH]
 extern	_stepbytwo		;WORD
+%endif
 
 WIDTHOFS	equ	65*2			; t_compscale.width
 SA_BWIDE	equ	80				; SCREENBWIDE
@@ -38,13 +40,20 @@ SP2STRIDE	equ	SA_BWIDE-1
 SP4HOFS		equ	WIDTHOFS+128	; width[64]: the scaler's height (SP4C)
 SP4DOFS		equ	SA_ROWOFS+128	; rowofs[64]: the drawer's offset in this scaler's segment (SP4E)
 OP_RET		equ	0c3h
+%ifdef T74
 SP4HMAX		equ	384
+%else
+SP4HMAX		equ	320
+%endif
 
 ; the drawer's entries (its jump table)
-SP4D_SP2D	equ	0
-SP4D_COLS	equ	3
-SP4D_SPAN	equ	6
-SP4D_SPANS	equ	9
+; T76 (T76.INC): up to three copies of this file, one per detail, their drawers one after the
+; other in one blob (SP4InstallDrv copies the blob); an entry is this copy's offset in the blob
+; (T76DRV0 is the first copy's sp4drv_start) plus its place in the jump table
+SP4D_SP2D	equ	sp4drv_start-T76DRV0
+SP4D_COLS	equ	SP4D_SP2D+3
+SP4D_SPAN	equ	SP4D_SP2D+6
+SP4D_SPANS	equ	SP4D_SP2D+9
 
 segment WL_SC_A_TEXT
 
@@ -180,7 +189,11 @@ _ScaleShapeA:
 	loop	.sv
 .vis:
 	pop	ds
+%ifdef T74
 	mov	ax,SP4D_COLS
+%else
+	mov	ax,SP4D_SPANS
+%endif
 	call	.drv						; the columns, none hidden
 	jmp	.done
 .hid1:
@@ -237,10 +250,12 @@ sp4_wl	equ	$-2
 	dec	ax
 	jnz	short .lmulti
 	sub	di,2						; slinex--
+%ifdef T74
 	mov	ax,di
 	and	al,6
 	cmp	al,2
 	jne	short .lnext				; T74: not column 4k+1, nothing drawn
+%endif
 	cmp	di,strict word 0			; slinex >= viewwidth
 sp4_vwl	equ	$-2
 	jge	short .lnext
@@ -333,10 +348,12 @@ sp4_rstop	equ	$-2
 	jz	short .rskip
 	dec	ax
 	jnz	short .rmulti
+%ifdef T74
 	mov	ax,di
 	and	al,6
 	cmp	al,2
 	jne	short .rnext				; T74: not column 4k+1, nothing drawn
+%endif
 	test	di,di
 	jl	short .rnext				; slinex < 0
 	cmp	word [ss:_wallheight+di],strict word 0	; height
@@ -529,7 +546,11 @@ sp4_vwr	equ	$-2
 	add	ax,[S_X0]
 	shl	ax,1
 	mov	[S_XB],ax					; 2*(the column after the last)
+%ifdef T74
 	mov	ax,SP4D_COLS
+%else
+	mov	ax,SP4D_SPANS
+%endif
 	call	.drv
 	jmp	.done
 .simple_w:							; SimpleScaleShape's walk (SP2A's): no clipping
@@ -574,6 +595,11 @@ sp4_vwr	equ	$-2
 	jmp	short .sr_loop
 
 .done:
+%ifdef T76MASK0F
+	mov	dx,SC_INDEX+1				; T76 (T76.INC): the map mask back to 0Fh for T74's code
+	mov	al,0fh
+	out	dx,al
+%endif
 	pop	ds
 	pop	di
 	pop	si
@@ -637,6 +663,11 @@ sp5pix:
 	push	di
 	retf							; far call (the return address pushed above)
 .back:
+%ifdef T76MASK0F
+	mov	dx,SC_INDEX+1				; T76: the map mask back to 0Fh, as _ScaleShapeA's .done
+	mov	al,0fh
+	out	dx,al
+%endif
 .none:
 	pop	ds
 .out:
@@ -667,37 +698,6 @@ sp4stub:
 	pop	si
 	ret
 
-;
-; void SP4InstallDrv (unsigned seg): copy the drawer to seg:0 (WL_SCALE.C, SP4E). AX = seg.
-; unsigned SP4DrvSize (void): its size in bytes.
-;
-global	_SP4InstallDrv
-_SP4InstallDrv:
-	push	si
-	push	di
-	push	ds
-	push	es
-	push	cx
-	mov	es,ax
-	xor	di,di
-	mov	ax,seg sp4drv_start
-	mov	ds,ax
-	mov	si,sp4drv_start
-	mov	cx,SP4DRVLEN
-	cld
-	rep	movsb
-	pop	cx
-	pop	es
-	pop	ds
-	pop	di
-	pop	si
-	retf
-
-global	_SP4DrvSize
-_SP4DrvSize:
-	mov	ax,SP4DRVLEN
-	retf
-
 ;=============================================================================================
 ; The drawer. Position-independent: copied by SP4InstallDrv to the end of each scaler block and
 ; run with CS = a scaler's segment (its codeofs, width and rowofs at CS:0). It finds its own copy
@@ -705,7 +705,11 @@ _SP4DrvSize:
 ; On entry BP is _ScaleShapeA's frame (read before BP is reused); ES is set to the screen (the
 ; caller restores it). The scalers keep AH BX CX DX BP and move SI DI.
 ;=============================================================================================
+%ifdef T76LATER
+segment SP4DRV_TEXT					; (T76.INC: the first copy declared it; this drawer follows)
+%else
 segment SP4DRV_TEXT public class=CODE align=16
+%endif
 
 sp4drv_start:
 	jmp	near d_sp2d					; SP4D_SP2D
@@ -748,6 +752,7 @@ dseg1:
 .r:
 	ret
 
+%ifdef T74
 ;
 ; dseg2t (T74): two bytes, BP and BP+1, the same segments: two calls per segment (no OUT: T74's
 ; map mask is 0Fh all frame)
@@ -786,6 +791,148 @@ dseg2t:
 	jnz	.l
 .r:
 	ret
+%else
+;
+; dseg2f / dseg3f (full detail): two or three bytes with their map masks, one OUT per byte and
+; segment (SP2A's sp2seg2, sp2three). Frame at BP: [bp] the entry (a slot), [bp+2] M1, [bp+4] M2,
+; [bp+5] M3, [bp+6] the first byte.
+;
+dseg2f:
+	lodsw
+	test	ax,ax
+	jz	.r
+.l:
+	xchg	ax,bx
+	mov	bx,[cs:bx]
+	lodsw
+	xchg	ax,dx
+	lodsw
+	push	si
+	xchg	ax,si
+	mov	di,[cs:si+SA_ROWOFS]
+	add	di,[bp+6]
+	mov	ax,[cs:si]
+	mov	[bp],ax						; the entry
+	shr	si,1
+	add	si,dx
+	mov	ah,[cs:bx]
+	mov	byte [cs:bx],OP_RET
+	mov	dx,SC_INDEX+1
+	mov	al,[bp+2]
+	out	dx,al						; set map mask register
+	push	di
+	push	si
+	call	[bp]
+	pop	si
+	pop	di
+	inc	di
+	mov	al,[bp+4]
+	out	dx,al						; set map mask register
+	call	[bp]
+	mov	[cs:bx],ah
+	pop	si
+	lodsw
+	test	ax,ax
+	jnz	.l
+.r:
+	ret
+
+dseg3f:
+	lodsw
+	test	ax,ax
+	jz	.r
+.l:
+	xchg	ax,bx
+	mov	bx,[cs:bx]
+	lodsw
+	xchg	ax,dx
+	lodsw
+	push	si
+	xchg	ax,si
+	mov	di,[cs:si+SA_ROWOFS]
+	add	di,[bp+6]
+	mov	ax,[cs:si]
+	mov	[bp],ax
+	shr	si,1
+	add	si,dx
+	mov	ah,[cs:bx]
+	mov	byte [cs:bx],OP_RET
+	mov	dx,SC_INDEX+1
+	mov	al,[bp+2]
+	out	dx,al
+	push	di
+	push	si
+	call	[bp]
+	pop	si
+	pop	di
+	inc	di
+	mov	al,[bp+4]
+	out	dx,al
+	push	di
+	push	si
+	call	[bp]
+	pop	si
+	pop	di
+	inc	di
+	mov	al,[bp+5]
+	out	dx,al
+	call	[bp]
+	mov	[cs:bx],ah
+	pop	si
+	lodsw
+	test	ax,ax
+	jnz	.l
+.r:
+	ret
+
+;
+; dspan (full detail): one span as SP2A's drawcol draws it: DI = 2*slinex, CX = slinewidth
+; (1-8), SI = the segment list, DX = bufferofs, ES = the screen. Keeps BP; changes AX BX CX DX
+; SI DI.
+;
+dspan:
+	mov	bx,di
+	shr	di,3						; X in bytes
+	add	di,dx
+	and	bx,byte 6
+	shl	bx,2
+	add	bx,cx						; bx = (pixel*8+pixwidth)
+	mov	cx,SP2STRIDE				; stride for the scaler
+	mov	al,[ss:_mapmasks2-1+bx]		; (mapmasks2 = 0 implies mapmasks3 = 0)
+	or	al,al
+	jnz	dspanm
+	mov	al,[ss:_mapmasks1-1+bx]
+	mov	dx,SC_INDEX+1
+	out	dx,al						; set map mask register
+	push	bp
+	mov	bp,di
+	call	dseg1
+	pop	bp
+	ret
+;
+; dspanm: a span of two or three bytes: AL = its mapmasks2, BX = its mask index, DI = its first
+; byte, CX = the stride. Keeps BP.
+;
+dspanm:
+	mov	ah,[ss:_mapmasks3-1+bx]
+	mov	bl,[ss:_mapmasks1-1+bx]
+	push	bp
+	push	di						; [bp+6] the first byte
+	push	ax						; [bp+4] M2, [bp+5] M3
+	push	bx						; [bp+2] M1
+	push	ax						; [bp] the entry's slot
+	mov	bp,sp
+	or	ah,ah
+	jnz	.three
+	call	dseg2f
+	jmp	short .mdone
+.three:
+	call	dseg3f
+.mdone:
+	add	sp,8
+	pop	bp
+	ret
+%endif
 
 ;
 ; d_sp2d: SP2D's run. In: AX = 2*first, DX = 2*end (clipped to the view, not
@@ -816,6 +963,7 @@ d_sp2d:
 	mov	ax,SCREENSEG
 	mov	es,ax
 	mov	bp,sp						; [bp] 2*first, [bp+2] 2*end
+%ifdef T74
 	mov	di,[bp]
 	mov	ax,2
 	sub	ax,di
@@ -826,6 +974,36 @@ d_sp2d:
 	mov	cx,SP2STRIDE
 	call	.cols
 .ret:
+%else
+	;
+	; plane by plane: the passes start at the run's first four columns, each pass
+	; steps 4 columns with one map mask
+	;
+	mov	di,[bp]
+	lea	ax,[di+8]
+	mov	[bp],ax						; the passes' first columns end here
+.plane:
+	cmp	di,[bp+2]
+	jge	.ret						; (the later passes start later still)
+	mov	cx,di
+	shr	cx,1
+	and	cl,3
+	mov	al,1
+	shl	al,cl
+	mov	dx,SC_INDEX+1
+	out	dx,al						; this plane's map mask
+	push	di
+	push	bp
+	mov	cx,SP2STRIDE
+	call	.cols
+	pop	bp
+	pop	di
+	inc	di
+	inc	di
+	cmp	di,[bp]
+	jb	.plane
+.ret:
+%endif
 	add	sp,4
 	pop	bp
 	retf
@@ -879,6 +1057,7 @@ d_sp2d:
 	jl	short .colx
 	ret
 
+%ifdef T74
 ;
 ; d_cols (T74): SP4C's columns 4k+1 of [xa, xb) (S_XA, S_XB), none hidden; column x shows texel
 ; (64(x-x0)+63) div h (S_X0; h = width[64]).
@@ -1003,6 +1182,142 @@ d_span:
 	pop	di
 	pop	bp
 	retf
+%else
+d_cols:								; (T74 only)
+	retf
+
+;
+; d_span (full detail): a span of the texel walk, as drawcol draws it. DI = 2*slinex, CX =
+; slinewidth, SI = the segment list.
+;
+d_span:
+	push	bp
+	push	di
+	mov	dx,[S_BUF]
+	mov	ax,SCREENSEG
+	mov	es,ax
+	call	dspan
+	pop	di
+	pop	bp
+	retf
+
+;
+; d_spans (full detail): SP4C's texel spans over [xa, xb) (S_XA, S_XB, S_X0; h = width[64]), none
+; hidden: t0 = t(xa) from xa, the texels between whole, t1 = t(xb-1) up to xb, each drawn as
+; drawcol draws a span (SimpleScaleShape: the shape's whole span, unclipped).
+;
+d_spans:
+	push	bp
+	call	.pic
+.pic:
+	pop	bx
+	mov	ax,4
+	sub	ax,[0]
+	sub	ax,[0]
+	mov	[cs:bx+(.p_lp-.pic)],ax		; texel t's segment list is [ds:2t + this]
+	mov	ax,[S_BUF]
+	mov	[cs:bx+(.p_buf-.pic)],ax
+	mov	ax,[S_XB]
+	mov	[cs:bx+(.p_xb-.pic)],ax		; (BP is the drawn byte from the first span on)
+	mov	ax,SCREENSEG
+	mov	es,ax
+	mov	cx,[cs:SP4HOFS]				; h
+	mov	ax,[S_XA]
+	sar	ax,1
+	sub	ax,[S_X0]
+	shl	ax,6
+	add	ax,63
+	xor	dx,dx
+	div	cx
+	mov	si,ax						; t0
+	mov	ax,[S_XB]
+	sar	ax,1
+	dec	ax
+	sub	ax,[S_X0]
+	shl	ax,6
+	add	ax,63
+	xor	dx,dx
+	div	cx							; t1
+	shl	si,1
+	shl	ax,1
+	mov	[cs:bx+(.p_t1-.pic)],ax		; 2*t1
+	mov	di,[S_XA]
+	cmp	si,ax
+	jne	.first
+	mov	cx,[S_XB]					; one texel: the span [xa, xb)
+	sub	cx,di
+	sar	cx,1
+	call	.one
+	jmp	short .ret
+.first:								; t0's span from xa: [xa, x0+F(t0+1))
+	mov	ax,si
+	shr	ax,1
+	inc	ax
+	mul	word [cs:SP4HOFS]
+	shr	ax,6						; F(t0+1)
+	add	ax,[S_X0]
+	shl	ax,1
+	mov	cx,ax
+	sub	cx,di
+	sar	cx,1
+	push	ax
+	call	.one
+	pop	di							; 2*(x0+F(t0+1))
+	inc	si
+	inc	si
+	jmp	short .mtest
+.mid:								; the texels between: their whole spans
+	mov	cx,[cs:si+WIDTHOFS]
+	call	.one
+	add	di,[cs:si+WIDTHOFS]
+	add	di,[cs:si+WIDTHOFS]
+	inc	si
+	inc	si
+.mtest:
+	cmp	si,strict word 0			; 2*t1
+.p_t1	equ	$-2
+	jb	.mid
+	mov	cx,strict word 0			; t1's span up to xb
+.p_xb	equ	$-2
+	sub	cx,di
+	sar	cx,1
+	call	.one
+.ret:
+	pop	bp
+	retf
+;
+; .one: SI = 2t, DI = 2*slinex, CX = slinewidth: drawcol's span (dspan, its one-byte case
+; inline). Keeps SI DI; changes AX BX CX DX BP.
+;
+.one:
+	push	si
+	push	di
+	mov	si,[word si+0]				; texel t's segment list
+.p_lp	equ	$-2
+	mov	bx,di
+	shr	di,3						; X in bytes
+	add	di,strict word 0			; bufferofs
+.p_buf	equ	$-2
+	and	bx,byte 6
+	shl	bx,2
+	add	bx,cx						; bx = (pixel*8+pixwidth)
+	mov	cx,SP2STRIDE
+	mov	al,[ss:_mapmasks2-1+bx]
+	or	al,al
+	jnz	.multi
+	mov	al,[ss:_mapmasks1-1+bx]
+	mov	dx,SC_INDEX+1
+	out	dx,al						; set map mask register
+	mov	bp,di
+	call	dseg1
+.none:
+	pop	di
+	pop	si
+	ret
+.multi:
+	call	dspanm
+	jmp	short .none
+%endif
 
 sp4drv_end:
 SP4DRVLEN	equ	sp4drv_end-sp4drv_start

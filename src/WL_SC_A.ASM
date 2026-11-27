@@ -254,7 +254,7 @@ _ScaleLine:
 	T20SCALELINE
 
 
-%include "SP4_DR.INC"				; SP4E: the drawing in the scalers' segment
+%include "T76.INC"					; T76 on SP4E (C6): SP4_DR.INC at full and 4-pixel detail
 
 
 ;=============================================================================================
@@ -620,7 +620,11 @@ sp3scale:
 	mov	si,[es:0]					; leftpix
 	cmp	si,31
 	jae	short .gen
-	jmp	sp5pix
+	cmp	bx,T76HF
+	jae	short .p5n1
+	jmp	sp5pixf						; full detail
+.p5n1:
+	jmp	sp5pixq						; 4-pixel detail
 .gen:
 	xor	si,si
 	push	si						; simple = 0
@@ -629,7 +633,13 @@ sp3scale:
 	push	ax						; shapeseg
 	push	dx						; xcenter
 	push	cs
-	call	_ScaleShapeA
+	cmp	bx,T76HF					; T76S: is the box (2*scale pixels) narrower than T76S?
+	jae	short .t76n1
+	call	T76E1					; full detail
+	jmp	short .t76c
+.t76n1:
+	call	T76E4					; 4-pixel detail
+.t76c:
 	add	sp,10
 .ret:
 	ret
