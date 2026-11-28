@@ -1097,6 +1097,7 @@ void InitGame (void)
 	SD_Startup ();
 	CA_Startup ();
 	US_Startup ();
+	FD_STARTUP		// FULLDET: FULLDETAIL on the command line, the full-detail renderer (FULLDET.H)
 
 #ifndef SPEAR
 	if (mminfo.mainmem < 235000L)

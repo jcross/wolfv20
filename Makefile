@@ -32,8 +32,11 @@ LDFLAGS   = 'system dos' 'option quiet' 'option caseexact' 'option stack=4096' '
 
 # Link order: id's WOLF3D.PRJ. Spear of Destiny leaves out WL_TEXT.C (Wolfenstein's help and
 # end texts), as id's Spear projects did.
+# FULLDETAIL's full-detail renderer, FD_DR_A.ASM and FD_SC_A.ASM, is linked right after the 4-pixel
+# renderer's WL_DR_A.ASM and WL_SC_A.ASM, FULLDET.C right after FD_DR_A.ASM (FULLDET.H).
 SOURCES = WL_MAIN.C WL_TEXT.C WL_MENU.C WL_INTER.C WL_GAME.C WL_PLAY.C \
-          WL_DEBUG.C WL_DRAW.C WL_DR_A.ASM WL_SCALE.C WL_SC_A.ASM WL_STATE.C \
+          WL_DEBUG.C WL_DRAW.C WL_DR_A.ASM FD_DR_A.ASM FULLDET.C \
+          WL_SCALE.C WL_SC_A.ASM FD_SC_A.ASM WL_STATE.C \
           WL_AGENT.C WL_ACT1.C WL_ACT2.C SIGNON.ASM GAMEPAL.ASM \
           ID_CA.C ID_IN.C ID_MM.C ID_PM.C ID_SD.C ID_SD_A.ASM ID_US_1.C \
           ID_US_A.ASM ID_VL.C ID_VH.C ID_VL_A.ASM ID_VH_A.ASM
@@ -62,6 +65,10 @@ $(OUT)/spear/%.obj: src/%.C $(HEADERS) | $(OUT)/spear
 	cd $(OUT)/spear && wcc $(CFLAGS) -dSPEAR -i=$(SRC) -fo=$(abspath $@) $(abspath $<)
 $(OUT)/spear/%.obj: src/%.ASM $(HEADERS) | $(OUT)/spear
 	cd $(OUT)/spear && $(NASM) $(NASMFLAGS) -DSPEAR -I$(SRC)/ -o $(abspath $@) $(abspath $<)
+
+# FULLDET.C's code is in the full-detail renderer's segment, FD_TEXT, where FD_DR_A.ASM's raycaster
+# calls its Hit* functions near
+$(OUT)/wolf/FULLDET.obj $(OUT)/spear/FULLDET.obj: CFLAGS += -nt=FD_TEXT
 
 # The link: a wlink directive file per game
 $(OUT)/WOLFV20.EXE: $(WOLF_OBJS)

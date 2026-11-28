@@ -12,6 +12,8 @@
 
 	cpu	186
 
+; FULLDET: both renderers in one EXE (FULLDET.H); this file is the 4-pixel renderer's
+%include "FULLDET.INC"
 
 SCREENSEG	equ	0a000h
 SC_INDEX	equ	03C4h
@@ -62,10 +64,12 @@ ROWOFS		equ	65*4			; t_compscale.rowofs, from codeofs
 %endmacro
 
 segment _DATA
+global	scbase, scscreen
 scbase		dw	0				; screen offset of row 0 of this column
 scscreen	dw	SCREENSEG
 
 segment WL_SC_A_TEXT public class=CODE align=1
+	FDLABEL	sc0					; FULLDET: this object's code starts (FULLDET.INC; T20's branch)
 
 ; (a macro, expanded once below)
 %macro T20SCALELINE 0
@@ -651,3 +655,23 @@ sp3scale:
 %include "SP4_XF.INC"				; SP4A: SP2C's transforms in registers
 
 %include "SP5_DS.INC"				; SP5D: DrawScaleds in assembly
+
+
+segment WL_SC_A_TEXT
+	FDLABEL	sc1					; FULLDET: this object's code ends (FULLDET.INC)
+segment SP4DRV_TEXT
+	FDLABEL	dv1					; FULLDET: the end of this object's sprite drawers
+%define FDDV0 T76DRV0			; their start: T76.INC's blob, or SP4_DR.INC's one drawer
+global	_fdp_dv0
+_fdp_dv0	equ	FDDV0
+segment WL_SC_A_TEXT
+; FULLDET: the far entries the C code calls here, each with a jmp far to its full-detail copy (in FD_TEXT;
+; FULLDET.C's FD_Patch puts a jmp near to it over the entry)
+extern	_ScaleLineF, _ScaleShapeAF, _SP4InstallDrvF, _SP4DrvSizeF, _SP5ScaledsF
+global	_fd_sctab
+_fd_sctab:	dw	_ScaleLine, .t0, _ScaleShapeA, .t1, _SP4InstallDrv, .t2, _SP4DrvSize, .t3, _SP5Scaleds, .t4, 0
+.t0:	jmp	far _ScaleLineF
+.t1:	jmp	far _ScaleShapeAF
+.t2:	jmp	far _SP4InstallDrvF
+.t3:	jmp	far _SP4DrvSizeF
+.t4:	jmp	far _SP5ScaledsF

@@ -14,7 +14,10 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **SPEARV20: Spear of Destiny's mission packs**. The release builds,
+The trade is the default: `FULLDETAIL` on the command line keeps every pixel of the original,
+at 4.9 frames a second.
+
+> This revision is one stage of the repository's history: **FULLDETAIL: the original's full detail as a start-up option**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -57,6 +60,15 @@ cannot go back to the original mission. If the menu has already renamed the file
 SPEARV20 with no option for the mission it chose last, and `SPEARV20 MISSION1` for the original
 (its files are then *.SD1).
 
+### Full detail: FULLDETAIL
+
+`WOLFV20 FULLDETAIL` (or `SPEARV20 FULLDETAIL`; `/FULLDETAIL` and `-fulldetail` work too) draws
+the 3D view at full detail, every frame as the original game draws it, at the speed of round 7
+below. Without it the walls are drawn in 4-pixel columns. The choice is made once, at start-up,
+for the whole game: the renderer not chosen is given back as free memory. It goes with the
+mission packs too, `SPEARV20 MISSION2 FULLDETAIL`, and with timedemo: `WOLFV20 timedemo 0
+FULLDETAIL`.
+
 ## Performance
 
 Frames per second on a Monotech NuXT v2.0 (NEC V20 at 9.55 MHz, Trident TVGA9000i on the 8-bit
@@ -67,11 +79,12 @@ effects.
 |---|---|---:|
 | The original game, and the port | the original picture | 2.00 |
 | Rounds 1-5 (exact) | the original picture | 4.42 [1] |
-| Rounds 1-7 (exact) | the original picture | **4.93** |
+| Rounds 1-7 (exact), and **WOLFV20 FULLDETAIL** | the original picture | **4.93** [5] |
 | 4-pixel columns | walls and sprites in 4-pixel columns | 9.33 |
 | 4-pixel walls, distant sprites at full detail | sprites under 38 pixels at full detail | 8.71 |
-| **WOLFV20** | as above, a smaller EXE | **8.71** [2] |
+| **WOLFV20**, the default | as above, a smaller EXE | **8.71** [2] |
 | SPEARV20 (estimate) | the same, for Spear of Destiny | 9.6-9.7 [3] |
+| SPEARV20 FULLDETAIL (estimate) | the original picture, for Spear of Destiny | 5.2 [3] |
 | Spear of Destiny, the original (estimate) | the original picture | 2.2 [3] |
 | SPEARV20 MISSION2 (estimate) | Mission 2: Return to Danger | 11.8-11.9 [4] |
 | SPEARV20 MISSION3 (estimate) | Mission 3: Ultimate Challenge | 11.2-11.3 [4] |
@@ -89,6 +102,9 @@ recorded on the original maps: on the packs' maps the player mostly faces a wall
 so these are lighter scenes than the base game's demos. They show that the packs' maps and art
 cost what Spear of Destiny's do.
 
+[5] Measured with the build of round 7. WOLFV20 FULLDETAIL runs the same renderer, and its speed
+is estimated within 0.1% of that build's.
+
 Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
 sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
 "Demo" sign, and with sound off, the game runs a few percent faster than in these runs.
@@ -99,7 +115,8 @@ to that machine's DMA path, not to the game. With AdLib alone it plays clean.
 
 ## Screenshots
 
-The same frames at full detail (the original, and every exact build) and as WOLFV20 draws them:
+The same frames at full detail (the original, every exact build, and WOLFV20 FULLDETAIL) and as
+WOLFV20 draws them by default:
 
 | full detail (the original) | WOLFV20 |
 |---|---|
@@ -114,8 +131,8 @@ The same frames at full detail (the original, and every exact build) and as WOLF
 Each stage is one commit of this repository's history, built and checked on its own: its EXEs
 match the hashes in its HASHES file, both games' from the port on. Up to round 7 every frame of
 the demos is exactly the original's; the two stages after it trade picture for speed, the next
-one size, and the last adds Spear of Destiny's mission packs. The short codes (T06, R2, SP4, ...)
-name the techniques; the source's comments use them.
+one size; then come Spear of Destiny's mission packs and full detail as an option. The short
+codes (T06, R2, SP4, ...) name the techniques; the source's comments use them.
 
 1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
 2. **Round 1**: the raycaster's loop rewritten for the V20 (T06) with ray interpolation (T05); compiled scalers in a compact encoding (T02, T03, T20); near ScalePost (T08); the visibility map cleared only when its frame stamp wraps (T09); `rep outsb` palette loads (T43).
@@ -129,6 +146,7 @@ name the techniques; the source's comments use them.
 10. **Sharp distant sprites** (T76S): a sprite narrower than 38 pixels on screen is drawn at full detail over the 4-pixel walls, so distant enemies and items stay readable. 8.71 FPS.
 11. **WOLFV20 and SPEARV20** (SLIM): no signon picture, PC-13 screen, boss key or printf, and no copy-protection quiz in Spear; a loading line instead. 70 KB smaller, the same speed.
 12. **The mission packs** (SPEARV20): `SPEARV20 MISSION2` or `MISSION3` plays FormGen's Mission 2 (Return to Danger) or Mission 3 (Ultimate Challenge) from their own files, each with its own settings and saved games.
+13. **FULLDETAIL** (WOLFV20, SPEARV20): both renderers in one EXE; `FULLDETAIL` on the command line runs round 7's, every frame the original's. Chosen once at start-up, with no cost to either mode.
 
 ## Building
 
@@ -151,8 +169,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-d34f73da7b5bd1702571db97c1ff479388802222e8fe32b464e3705a37c09939  WOLFV20.EXE
-4967b2e3bbc53cd49f4881fe7c524c58538b66271ad23dd9f2f3193c7dc72270  SPEARV20.EXE
+497a350ee4d9c69dea6b2cd66248b3261fdb54652a2dbc09a2d0850a950459be  WOLFV20.EXE
+ea8e234aea1a671e5d5651e8ffe8bddf911d305d4a8a1076bc3b9821c853672a  SPEARV20.EXE
 ```
 
 ## Credits and license

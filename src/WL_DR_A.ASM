@@ -16,6 +16,8 @@
 
 	cpu	186
 
+; FULLDET: both renderers in one EXE (FULLDET.H); this file is the 4-pixel renderer's
+%include "FULLDET.INC"
 
 SCREENSEG	equ	0a000h
 
@@ -142,6 +144,7 @@ extern	_HitVertDoor		;FAR
 extern	_HitHorizPWall		;FAR
 extern	_HitVertPWall		;FAR
 
+	FDLABEL	dr0					; FULLDET: this object's code starts (FULLDET.INC)
 
 ;-------------------
 ;
@@ -379,3 +382,18 @@ _R5EPatch:
 	mov	[cs:..@r5ems1+1],ax
 	ret								; (the sites are strict word: add di / cmp bx,imm16 81 /r with the
 									; imm at +2, mov bx,imm16 BB with the imm at +1)
+
+segment WL_DRAW_TEXT
+	FDLABEL	dr1					; FULLDET: this object's code ends (FULLDET.INC)
+; FULLDET: the entries the C code calls here, each with the way to its full-detail copy in FD_TEXT (FULLDET.C's
+; FD_Patch puts a jmp near to it over the entry): a jmp far; for ScalePost, which is near (WallRefresh draws the
+; frame's last post with it), a far call to the copy's far entry and a near return. FarScalePost (WL_DRAW.C, the
+; debug ShapeTest's way to ScalePost and R5EPatch) has its copy in FULLDET.C. (R5EPatch and T06CalcHeight, near
+; too, are called from C only by FarScalePost and the default Hit* functions.)
+extern	_AsmRefreshF, FarScalePost_, FarScalePostF_, _ScalePostFF
+global	_fd_drtab
+_fd_drtab:	dw	_AsmRefresh, .t0, FarScalePost_, .t1, _ScalePost, .t2, 0
+.t0:	jmp	far _AsmRefreshF
+.t1:	jmp	far FarScalePostF_
+.t2:	call	far _ScalePostFF
+	ret

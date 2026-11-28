@@ -57,4 +57,7 @@ typedef void (__interrupt __far *isr_t)(void);
 // original calls
 #include "SODM.H"
 
+// FULLDET: both renderers in one EXE, FULLDETAIL on the command line (FULLDET.H)
+#include "FULLDET.H"
+
 #endif
