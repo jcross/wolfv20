@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **WOLFV20 and SPEARV20: a smaller EXE**. The release builds,
+> This revision is one stage of the repository's history: **SPEARV20: Spear of Destiny's mission packs**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -40,6 +40,23 @@ menus, options and keys (F1 in play does nothing: the boss key is gone).
 and frames per second of each; `WOLFV20 timedemo 0` plays demo 0 only. The numbers below were
 measured this way.
 
+### Spear of Destiny's mission packs
+
+SPEARV20 also plays FormGen's two mission packs (1994). Copy GAMEMAPS.SD2, MAPHEAD.SD2 and
+VSWAP.SD2 (Mission 2, Return to Danger) and GAMEMAPS.SD3, MAPHEAD.SD3 and VSWAP.SD3 (Mission 3,
+Ultimate Challenge) next to the *.SOD files and start `SPEARV20 MISSION2` or `SPEARV20 MISSION3`
+(`/MISSION2`, `-mission2` and `--mission 2` work too). The mission's maps, walls and sprites
+come from its .SD2 or .SD3 files, everything else from the *.SOD files; each mission keeps its
+own settings, high scores and saved games (CONFIG.SD2, SAVEGAM0.SD2, ...). Without the option
+SPEARV20 plays the original mission.
+
+FormGen's menu, SOD.EXE, is not needed: it renames the files instead (the chosen mission's
+become *.SOD, the others *.SD1, *.SD2, *.SD3) and types SPEAR for you. Do not run SOD.EXE in
+that directory without the MAPHEAD.SD1 its installer makes: it then overwrites MAPHEAD.SOD and
+cannot go back to the original mission. If the menu has already renamed the files, start
+SPEARV20 with no option for the mission it chose last, and `SPEARV20 MISSION1` for the original
+(its files are then *.SD1).
+
 ## Performance
 
 Frames per second on a Monotech NuXT v2.0 (NEC V20 at 9.55 MHz, Trident TVGA9000i on the 8-bit
@@ -56,6 +73,8 @@ effects.
 | **WOLFV20** | as above, a smaller EXE | **8.71** [2] |
 | SPEARV20 (estimate) | the same, for Spear of Destiny | 9.6-9.7 [3] |
 | Spear of Destiny, the original (estimate) | the original picture | 2.2 [3] |
+| SPEARV20 MISSION2 (estimate) | Mission 2: Return to Danger | 11.8-11.9 [4] |
+| SPEARV20 MISSION3 (estimate) | Mission 3: Ultimate Challenge | 11.2-11.3 [4] |
 
 [1] Measured with a build of that stage made before a later push-wall fix.
 
@@ -64,6 +83,11 @@ was measured with the build just before it.
 
 [3] An estimate from the Wolfenstein 3D measurements: Spear of Destiny has not run on the NuXT
 yet.
+
+[4] An estimate as [3], over all four demos (`SPEARV20 timedemo mission2`). The demos were
+recorded on the original maps: on the packs' maps the player mostly faces a wall or dies early,
+so these are lighter scenes than the base game's demos. They show that the packs' maps and art
+cost what Spear of Destiny's do.
 
 Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
 sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
@@ -104,6 +128,7 @@ name the techniques; the source's comments use them.
 9. **4-pixel columns** (T74): one ray per 4 pixels; the walls and sprites in 4-pixel strips. The game itself unchanged. 9.33 FPS.
 10. **Sharp distant sprites** (T76S): a sprite narrower than 38 pixels on screen is drawn at full detail over the 4-pixel walls, so distant enemies and items stay readable. 8.71 FPS.
 11. **WOLFV20 and SPEARV20** (SLIM): no signon picture, PC-13 screen, boss key or printf, and no copy-protection quiz in Spear; a loading line instead. 70 KB smaller, the same speed.
+12. **The mission packs** (SPEARV20): `SPEARV20 MISSION2` or `MISSION3` plays FormGen's Mission 2 (Return to Danger) or Mission 3 (Ultimate Challenge) from their own files, each with its own settings and saved games.
 
 ## Building
 
@@ -127,7 +152,7 @@ The EXEs of this revision, as built with the toolchain above:
 
 ```
 d34f73da7b5bd1702571db97c1ff479388802222e8fe32b464e3705a37c09939  WOLFV20.EXE
-d229457a67b43b5691af031941b0bd447a8b0a748eecce0571b5e4377833fbe4  SPEARV20.EXE
+4967b2e3bbc53cd49f4881fe7c524c58538b66271ad23dd9f2f3193c7dc72270  SPEARV20.EXE
 ```
 
 ## Credits and license

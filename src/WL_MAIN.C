@@ -1615,3 +1615,7 @@ int main (void)
 
 
 #include "SLIM.C"
+
+#ifdef SODMISSION
+#include "SODM.C"
+#endif

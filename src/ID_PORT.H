@@ -52,4 +52,9 @@ typedef void (__interrupt __far *isr_t)(void);
 // Always included: without SLIM its SL_ names stand for the original calls
 #include "SLIM.H"
 
+// SODMISSION: the Spear mission packs (*.SD2, *.SD3) from the command line.
+// Always included: it turns SODMISSION on for Spear; without it its SODM_ names stand for the
+// original calls
+#include "SODM.H"
+
 #endif

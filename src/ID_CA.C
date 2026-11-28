@@ -998,7 +998,7 @@ void CAL_SetupMapFile (void)
 //
 #ifndef MAPHEADERLINKED
 	strcpy(fname,mheadname);
-	strcat(fname,extension);
+	SODM_STRCAT(fname,extension);	// SODMISSION: MAPHEAD.SDn (SODM.H)
 
 	if ((handle = open(fname,
 		 O_RDONLY | O_BINARY, S_IREAD)) == -1)
@@ -1019,7 +1019,7 @@ void CAL_SetupMapFile (void)
 //
 #ifdef CARMACIZED
 	strcpy(fname,"GAMEMAPS.");
-	strcat(fname,extension);
+	SODM_STRCAT(fname,extension);	// SODMISSION: GAMEMAPS.SDn (SODM.H)
 
 	if ((maphandle = open(fname,
 		 O_RDONLY | O_BINARY, S_IREAD)) == -1)

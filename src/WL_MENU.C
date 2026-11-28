@@ -3840,7 +3840,7 @@ void CheckForEpisodes(void)
 #ifndef SPEARDEMO
 	if (!_dos_findfirst("*.SOD",_A_ARCH,&f))
 	{
-		strcpy(extension,"SOD");
+		strcpy(extension,"SOD");	SODM_PARSE();	// SODMISSION: MISSIONn (SODM.H)
 	}
 	else
 		Quit("NO SPEAR OF DESTINY DATA FILES TO BE FOUND!");
@@ -3862,9 +3862,9 @@ void CheckForEpisodes(void)
 		Quit("NO WOLFENSTEIN 3-D DATA FILES to be found!");
 #endif
 
-	strcat(configname,extension);
-	strcat(SaveName,extension);
-	strcat(PageFileName,extension);
+	SODM_STRCAT(configname,extension);	// SODMISSION: CONFIG, SAVEGAM?, VSWAP .SDn (SODM.H)
+	SODM_STRCAT(SaveName,extension);
+	SODM_STRCAT(PageFileName,extension);
 	strcat(audioname,extension);
 	strcat(demoname,extension);
 #ifndef SPEAR
