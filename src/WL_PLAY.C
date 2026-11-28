@@ -845,7 +845,7 @@ void CheckKeys (void)
 		return;
 	}
 
-	if ( (scan >= sc_F1 && scan <= sc_F9) || scan == sc_Escape)
+	if ( (scan >= SL_FKEY1 && scan <= sc_F9) || scan == sc_Escape)	// SLIM: from F2 (SLIM.H)
 	{
 		StopMusic ();
 		ClearMemory ();

@@ -13,8 +13,8 @@ permissions:
   contents: write
 
 env:
-  # At this revision SPEARV20.EXE still has Spear of Destiny's signon picture, which the build cuts from the user's SPEAR.EXE (see the Makefile), so CI builds WOLFV20.EXE only.
-  BUILD_SPEAR: "false"
+  # Spear of Destiny builds from this repository alone: CI builds and checks it too.
+  BUILD_SPEAR: "true"
 
 jobs:
   build:

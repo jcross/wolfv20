@@ -48,4 +48,8 @@ typedef void (__interrupt __far *isr_t)(void);
 #define _argc				__argc
 #define _argv				__argv
 
+// SLIM: a smaller EXE: no signon picture, no PC-13 screen, no printf.
+// Always included: without SLIM its SL_ names stand for the original calls
+#include "SLIM.H"
+
 #endif

@@ -146,9 +146,9 @@ static	WindowRec	wr;
 oh_kill_me:
 	abortprogram = s;
 	ShutdownId();
-	fprintf(stderr,"Terminal Error: %s\n",s);
+	SL_FPRINTF_TE(stderr,"Terminal Error: %s\n",s);
 	if (tedlevel)
-		fprintf(stderr,"You launched from TED. I suggest that you reboot...\n");
+		SL_FPRINTF_TED(stderr,"You launched from TED. I suggest that you reboot...\n");
 
 	return(ABORT);
 #undef	IGNORE

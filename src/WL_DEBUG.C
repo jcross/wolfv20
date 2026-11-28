@@ -267,7 +267,7 @@ static	char	buf[10];
 
 		US_Print("\n Address: ");
 		addr = PM_GetPageAddress(i);
-		sprintf(buf,"0x%04x",(word)addr);
+		SL_SPRINTF_HEX4(buf,"0x%04x",(word)addr);
 		US_Print(buf);
 
 		if (addr)

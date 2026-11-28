@@ -14,7 +14,7 @@ timer that interrupts only when needed) make the game two and a half times as fa
 changing a single pixel. Then one trade: the walls are drawn in 4-pixel columns, while the
 sprites that are small on the screen stay at full detail.
 
-> This revision is one stage of the repository's history: **Distant sprites at full detail over 4-pixel walls**. The release builds,
+> This revision is one stage of the repository's history: **WOLFV20 and SPEARV20: a smaller EXE**. The release builds,
 > WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
 
 ## Requirements
@@ -53,8 +53,17 @@ effects.
 | Rounds 1-7 (exact) | the original picture | **4.93** |
 | 4-pixel columns | walls and sprites in 4-pixel columns | 9.33 |
 | 4-pixel walls, distant sprites at full detail | sprites under 38 pixels at full detail | 8.71 |
+| **WOLFV20** | as above, a smaller EXE | **8.71** [2] |
+| SPEARV20 (estimate) | the same, for Spear of Destiny | 9.6-9.7 [3] |
+| Spear of Destiny, the original (estimate) | the original picture | 2.2 [3] |
 
 [1] Measured with a build of that stage made before a later push-wall fix.
+
+[2] WOLFV20 is the build above it, made smaller; that does not change its speed, and the 8.71
+was measured with the build just before it.
+
+[3] An estimate from the Wolfenstein 3D measurements: Spear of Destiny has not run on the NuXT
+yet.
 
 Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
 sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
@@ -63,6 +72,18 @@ sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, wit
 On the NuXT used here, Sound Blaster digitized sound (DMA) made noise and put wrong pixels into
 the status bar; another VGA game with Sound Blaster sound showed the same, and the fault was traced
 to that machine's DMA path, not to the game. With AdLib alone it plays clean.
+
+## Screenshots
+
+The same frames at full detail (the original, and every exact build) and as WOLFV20 draws them:
+
+| full detail (the original) | WOLFV20 |
+|---|---|
+| ![Corridor, full detail](docs/corridor-full.png) | ![Corridor, WOLFV20](docs/corridor-wolfv20.png) |
+| ![Open hall, full detail](docs/open-full.png) | ![Open hall, WOLFV20](docs/open-wolfv20.png) |
+| ![Room, full detail](docs/room-full.png) | ![Room, WOLFV20](docs/room-wolfv20.png) |
+| ![Close to a wall, full detail](docs/closewall-full.png) | ![Close to a wall, WOLFV20](docs/closewall-wolfv20.png) |
+| ![Enemy, full detail](docs/enemy-full.png) | ![Enemy, WOLFV20](docs/enemy-wolfv20.png) |
 
 ## What was done
 
@@ -82,6 +103,7 @@ name the techniques; the source's comments use them.
 8. **Round 7**: the edge walk's reach and doors (R6); the actor scan's half-plane test and DrawScaleds in assembly (SP5); an actor walk with a cache, the AdLib effect start and the Sound Blaster page search in assembly (LG3). Every frame still the original's: **4.93 FPS**.
 9. **4-pixel columns** (T74): one ray per 4 pixels; the walls and sprites in 4-pixel strips. The game itself unchanged. 9.33 FPS.
 10. **Sharp distant sprites** (T76S): a sprite narrower than 38 pixels on screen is drawn at full detail over the 4-pixel walls, so distant enemies and items stay readable. 8.71 FPS.
+11. **WOLFV20 and SPEARV20** (SLIM): no signon picture, PC-13 screen, boss key or printf, and no copy-protection quiz in Spear; a loading line instead. 70 KB smaller, the same speed.
 
 ## Building
 
@@ -89,16 +111,14 @@ On Linux, with GNU make and the pinned toolchain: Open Watcom v2 (snapshot 2026-
 and NASM 2.14.02. `tools/toolchain.sh DIR` downloads both, checks their sha256 and builds NASM:
 
     eval "$(tools/toolchain.sh "$HOME/wolfv20-tools")"
-    make wolf check WATCOM=$WATCOM NASM=$NASM
-    make spear check WATCOM=$WATCOM NASM=$NASM SPEAR_EXE=/path/to/SPEAR.EXE
+    make wolf spear check WATCOM=$WATCOM NASM=$NASM
 
 build/WOLFV20.EXE and build/SPEARV20.EXE then match HASHES byte for byte; another compiler or
 NASM version builds a working game with other bytes.
 
-At this revision SPEARV20 still shows Spear of Destiny's signon picture, which is game data: the
-build cuts it out of your SPEAR.EXE (1.0, the FormGen release; checked by sha256), so CI builds
-WOLFV20.EXE only. Spear's palette is Wolfenstein's with two colours changed, which GAMEPAL.ASM
-makes from GAMEPAL.BIN.
+Both EXEs build from this repository alone (`make` builds both): Spear of Destiny's palette is
+Wolfenstein's with two colours changed, which GAMEPAL.ASM makes from GAMEPAL.BIN. CI builds and
+checks both EXEs.
 
 The CI workflow (.github/workflows/build.yml) does the same on every push and, for a tag `v*`,
 publishes a release with the EXEs and a zip of the EXEs, this README and the license.
@@ -106,8 +126,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-e555ff8f7fb0078980de5467ef395c935e129d4ec66bb82ddfa7e61e228ef365  WOLFV20.EXE
-fc0a6fe9c4bc117013cd320a0be68f789c1594069bbb317915544c3d5930200b  SPEARV20.EXE
+d34f73da7b5bd1702571db97c1ff479388802222e8fe32b464e3705a37c09939  WOLFV20.EXE
+d229457a67b43b5691af031941b0bd447a8b0a748eecce0571b5e4377833fbe4  SPEARV20.EXE
 ```
 
 ## Credits and license

@@ -353,10 +353,10 @@ void US_ControlPanel(byte scancode)
 	{
 		case sc_F1:
 			#ifdef SPEAR
-			BossKey();
+			SL_BOSSKEY();
 			#else
 			#ifdef GOODTIMES
-			BossKey();
+			SL_BOSSKEY();
 			#else
 			HelpScreens();
 			#endif
@@ -619,33 +619,6 @@ void CP_ReadThis(void)
 #endif
 #endif
 
-#if !defined(GOODTIMES) && !defined(SPEAR)	// port: Spear's F1 calls it too (id's guard left it out)
-#else
-////////////////////////////////////////////////////////////////////
-//
-// BOSS KEY
-//
-////////////////////////////////////////////////////////////////////
-void BossKey(void)
-{
-	SD_MusicOff();
-	{
-		union REGS r;
-
-		r.x.ax = 3;
-		int86(0x10,&r,&r);
-	}
-	printf("C>");
-	while (!Keyboard[sc_Escape])
-	IN_ClearKeysDown();
-
-	SD_MusicOn();
-	VL_SetVGAPlaneMode ();
-	VL_TestPaletteSet ();
-	VL_SetPalette (&gamepal);
-	LoadLatchMem();
-}
-#endif
 
 ////////////////////////////////////////////////////////////////////
 //
@@ -2875,83 +2848,6 @@ void CP_Quit(void)
 	DrawMainMenu();
 }
 
-////////////////////////////////////////////////////////////////////
-//
-// HANDLE INTRO SCREEN (SYSTEM CONFIG)
-//
-////////////////////////////////////////////////////////////////////
-void IntroScreen(void)
-{
-#ifdef SPEAR
-
-#define MAINCOLOR	0x4f
-#define EMSCOLOR	0x4f
-#define XMSCOLOR	0x4f
-
-#else
-
-#define MAINCOLOR	0x6c
-#define EMSCOLOR	0x6c
-#define XMSCOLOR	0x6c
-
-#endif
-#define FILLCOLOR	14
-
-	long memory,emshere,xmshere;
-	int i,num,ems[10]={100,200,300,400,500,600,700,800,900,1000},
-		xms[10]={100,200,300,400,500,600,700,800,900,1000},
-		main[10]={32,64,96,128,160,192,224,256,288,320};
-
-
-	//
-	// DRAW MAIN MEMORY
-	//
-	memory=(1023l+mminfo.nearheap+mminfo.farheap)/1024l;
-	for (i=0;i<10;i++)
-		if (memory>=main[i])
-			VWB_Bar(49,163-8*i,6,5,MAINCOLOR-i);
-
-
-	//
-	// DRAW EMS MEMORY
-	//
-	if (EMSPresent)
-	{
-		emshere=4l*EMSPagesAvail;
-		for (i=0;i<10;i++)
-			if (emshere>=ems[i])
-				VWB_Bar(89,163-8*i,6,5,EMSCOLOR-i);
-	}
-
-	//
-	// DRAW XMS MEMORY
-	//
-	if (XMSPresent)
-	{
-		xmshere=4l*XMSPagesAvail;
-		for (i=0;i<10;i++)
-			if (xmshere>=xms[i])
-				VWB_Bar(129,163-8*i,6,5,XMSCOLOR-i);
-	}
-
-	//
-	// FILL BOXES
-	//
-	if (MousePresent)
-		VWB_Bar(164,82,12,2,FILLCOLOR);
-
-	if (JoysPresent[0] || JoysPresent[1])
-		VWB_Bar(164,105,12,2,FILLCOLOR);
-
-	if (AdLibPresent && !SoundBlasterPresent)
-		VWB_Bar(164,128,12,2,FILLCOLOR);
-
-	if (SoundBlasterPresent)
-		VWB_Bar(164,151,12,2,FILLCOLOR);
-
-	if (SoundSourcePresent)
-		VWB_Bar(164,174,12,2,FILLCOLOR);
-}
 
 ////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////

@@ -2,8 +2,8 @@
 # NASM. GNU make, on Linux (the Open Watcom tools in $(WATCOM)/binl64).
 #
 #   make wolf                        build/WOLFV20.EXE
-#   make spear SPEAR_EXE=SPEAR.EXE   build/SPEARV20.EXE (needs your SPEAR.EXE, v1.0)
-#   make                             WOLFV20.EXE, and SPEARV20.EXE when SPEAR_EXE is given
+#   make spear                       build/SPEARV20.EXE
+#   make                             both
 #   make check                       compare the EXEs that were built with HASHES (sha256)
 #   make wolf spear check            both, and compare them
 #   make clean
@@ -44,7 +44,7 @@ SPEAR_OBJS = $(addprefix $(OUT)/spear/,$(addsuffix .obj,$(basename $(SPEAR_SOURC
 HEADERS    = $(wildcard src/*.H src/*.INC src/*.EQU src/*.BIN)
 
 .PHONY: all wolf spear check check-wolf check-spear clean
-all: wolf $(if $(SPEAR_EXE),spear)
+all: wolf spear
 wolf: $(OUT)/WOLFV20.EXE
 spear: $(OUT)/SPEARV20.EXE
 
@@ -61,23 +61,7 @@ $(OUT)/wolf/%.obj: src/%.ASM $(HEADERS) | $(OUT)/wolf
 $(OUT)/spear/%.obj: src/%.C $(HEADERS) | $(OUT)/spear
 	cd $(OUT)/spear && wcc $(CFLAGS) -dSPEAR -i=$(SRC) -fo=$(abspath $@) $(abspath $<)
 $(OUT)/spear/%.obj: src/%.ASM $(HEADERS) | $(OUT)/spear
-	cd $(OUT)/spear && $(NASM) $(NASMFLAGS) -DSPEAR -I$(SRC)/ -I$(abspath $(OUT)/spear)/ -o $(abspath $@) $(abspath $<)
-
-# Spear of Destiny's signon picture is game data, not part of this repository. The build cuts
-# it from your SPEAR.EXE (Spear of Destiny v1.0, FormGen, 300,104 bytes), checked by its sha256:
-# make spear SPEAR_EXE=/path/to/SPEAR.EXE
-SPEAR_EXE ?=
-SPEAR_EXE_SHA256 = f85ea6822143ead60a2713561f7795718e6c18a2c0cc501847994d179012100c
-define spear_cut
-	@test -n "$(SPEAR_EXE)" || { echo "SPEARV20.EXE needs SPEAR_EXE=/path/to/SPEAR.EXE (Spear of Destiny v1.0)" >&2; exit 1; }
-	echo "$(SPEAR_EXE_SHA256)  $(SPEAR_EXE)" | sha256sum -c --quiet -
-	tail -c +$$(( $(1) + 1 )) "$(SPEAR_EXE)" | head -c $(2) > $@.tmp
-	echo "$(3)  $@.tmp" | sha256sum -c --quiet -
-	mv $@.tmp $@
-endef
-$(OUT)/spear/SODSIGN.BIN: | $(OUT)/spear
-	$(call spear_cut,149360,64000,10c7fe271726446b95c1c351da416c66517b45a44ad119b8f45c66ac9e631e91)
-$(OUT)/spear/SIGNON.obj: $(OUT)/spear/SODSIGN.BIN
+	cd $(OUT)/spear && $(NASM) $(NASMFLAGS) -DSPEAR -I$(SRC)/ -o $(abspath $@) $(abspath $<)
 
 # The link: a wlink directive file per game
 $(OUT)/WOLFV20.EXE: $(WOLF_OBJS)
@@ -91,7 +75,7 @@ $(OUT)/SPEARV20.EXE: $(SPEAR_OBJS)
 	wlink @$(OUT)/spear/link.lnk
 
 # check: the EXEs already built, and those this make is asked for (make wolf spear check)
-GOALS = $(patsubst all,wolf $(if $(SPEAR_EXE),spear),$(MAKECMDGOALS))
+GOALS = $(patsubst all,wolf spear,$(MAKECMDGOALS))
 check: $(if $(or $(wildcard $(OUT)/WOLFV20.EXE),$(filter wolf,$(GOALS))),check-wolf) \
        $(if $(or $(wildcard $(OUT)/SPEARV20.EXE),$(filter spear,$(GOALS))),check-spear)
 	@test -n "$^" || { echo "nothing built: make wolf / make spear first"; exit 1; }

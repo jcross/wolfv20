@@ -734,87 +734,6 @@ void SetupWalls (void)
 =
 ==========================
 */
-void SignonScreen (void)                        // VGA version
-{
-	unsigned        segstart,seglength;
-
-	VL_SetVGAPlaneMode ();
-	VL_TestPaletteSet ();
-	VL_SetPalette (&gamepal);
-
-	if (!virtualreality)
-	{
-		VW_SetScreen(0x8000,0);
-		VL_MungePic (&introscn,320,200);
-		VL_MemToScreen (&introscn,320,200,0,0);
-		VW_SetScreen(0,0);
-	}
-
-//
-// reclaim the memory from the linked in signon screen
-//
-	segstart = FP_SEG(&introscn);
-	seglength = 64000/16;
-	if (FP_OFF(&introscn))
-	{
-		segstart++;
-		seglength--;
-	}
-	MML_UseSpace (segstart,seglength);
-}
-
-
-/*
-==========================
-=
-= FinishSignon
-=
-==========================
-*/
-
-void FinishSignon (void)
-{
-
-#ifndef SPEAR
-	VW_Bar (0,189,300,11,peekb(0xa000,0));
-	WindowX = 0;
-	WindowW = 320;
-	PrintY = 190;
-
-	#ifndef JAPAN
-	SETFONTCOLOR(14,4);
-
-	#ifdef SPANISH
-	US_CPrint ("Oprima una tecla");
-	#else
-	US_CPrint ("Press a key");
-	#endif
-
-	#endif
-
-	if (!NoWait)
-		IN_Ack ();
-
-	#ifndef JAPAN
-	VW_Bar (0,189,300,11,peekb(0xa000,0));
-
-	PrintY = 190;
-	SETFONTCOLOR(10,4);
-
-	#ifdef SPANISH
-	US_CPrint ("pensando...");
-	#else
-	US_CPrint ("Working...");
-	#endif
-
-	#endif
-
-	SETFONTCOLOR(0,15);
-#else
-	if (!NoWait)
-		VW_WaitVBL(3*70);
-#endif
-}
 //===========================================================================
 
 /*
@@ -1169,7 +1088,7 @@ void InitGame (void)
 
 	MM_Startup ();                  // so the signon screen can be freed
 
-	SignonScreen ();
+	SL_SIGNONSCREEN ();
 
 	VW_Startup ();
 	IN_Startup ();
@@ -1227,14 +1146,14 @@ void InitGame (void)
 //
 #ifndef SPEARDEMO
 	if (Keyboard[sc_M])
-	  DoJukebox();
+	  SL_DOJUKEBOX();
 	else
 #endif
 //
 // draw intro screen stuff
 //
 	if (!virtualreality)
-		IntroScreen ();
+		SL_INTROSCREEN ();
 
 //
 // load in and lock down some basic chunks
@@ -1242,6 +1161,7 @@ void InitGame (void)
 
 	CA_CacheGrChunk(STARTFONT);
 	MM_SetLock (&grsegs[STARTFONT],true);
+	SL_VGAMODE		// SLIM: the VGA mode and the loading line, just before the first VGA writes (SLIM.H)
 	LoadLatchMem ();
 	BuildTables ();          // trig tables
 	SetupWalls ();
@@ -1266,7 +1186,7 @@ close(profilehandle);
 //
 	InitRedShifts ();
 	if (!virtualreality)
-		FinishSignon();
+		SL_FINISHSIGNON();
 
 	displayofs = PAGE1START;
 	bufferofs = PAGE2START;
@@ -1382,7 +1302,7 @@ void TimeDemo (int first, int last)
 		hundredths = timedemoresults[i].tics ?
 			(timedemoresults[i].frames*TickBase*100 + timedemoresults[i].tics/2)
 			/ timedemoresults[i].tics : 0;
-		printf ("demo %d: frames %lu, tics %lu, fps %lu.%02lu\n",i,
+		SL_PRINTF_TD ("demo %d: frames %lu, tics %lu, fps %lu.%02lu\n",i,
 			timedemoresults[i].frames,timedemoresults[i].tics,hundredths/100,hundredths%100);
 	}
 	exit (0);
@@ -1428,7 +1348,7 @@ void Quit (char *error)
 	{
 	  movedata ((unsigned)screen,7,0xb800,0,7*160);
 	  gotoxy (10,4);
-	  puts(error);
+	  SL_PUTS(error);
 	  gotoxy (1,8);
 	  exit(1);
 	}
@@ -1447,7 +1367,7 @@ void Quit (char *error)
 //asm	int	0x10
 	}
 
-	exit(0);
+	SL_EXIT(0);
 }
 
 //===========================================================================
@@ -1545,7 +1465,7 @@ void    DemoLoop (void)
 
 			#ifndef GOODTIMES
 			#ifndef SPEARDEMO
-			CopyProtection();
+			SL_COPYPROTECTION();	// SLIM: no quiz (SLIM.H)
 			#endif
 			#endif
 
@@ -1557,7 +1477,7 @@ void    DemoLoop (void)
 
 #ifndef JAPAN
 	if (!NoWait)
-		PG13 ();
+		SL_PG13 ();
 #endif
 
 #endif
@@ -1692,3 +1612,6 @@ int main (void)
 
 	Quit("Demo loop exited???");
 }
+
+
+#include "SLIM.C"
