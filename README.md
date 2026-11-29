@@ -17,8 +17,8 @@ sprites that are small on the screen stay at full detail.
 The trade is the default: `FULLDETAIL` on the command line keeps every pixel of the original,
 at 4.9 frames a second.
 
-> This revision is one stage of the repository's history: **FULLDETAIL: the original's full detail as a start-up option**. The release builds,
-> WOLFV20.EXE and SPEARV20.EXE, are those of the newest revision.
+For machines whose Sound Blaster DMA spoils the screen or the sound, as the NuXT's does, `NODMA`
+plays the digitized sounds without DMA.
 
 ## Requirements
 
@@ -69,6 +69,20 @@ for the whole game: the renderer not chosen is given back as free memory. It goe
 mission packs too, `SPEARV20 MISSION2 FULLDETAIL`, and with timedemo: `WOLFV20 timedemo 0
 FULLDETAIL`.
 
+### Sound Blaster without DMA: NODMA
+
+On some machines the Sound Blaster's DMA corrupts the screen or the sound: on the NuXT used
+here it made noise and put wrong pixels into the status bar (see Performance). `WOLFV20 NODMA`
+(or `SPEARV20 NODMA`; `/NODMA` and `-nodma` work too) plays the digitized sounds without DMA:
+the CPU sends each sample to the card itself, about 7,000 a second while a sound plays. In the
+game's sound menu set Digitized Sound to Sound Blaster, with AdLib music and AdLib sound
+effects. The game is slower while a sound plays: about 17% at 4-pixel detail and 12% at full
+detail in the demos. A sound can also run slightly long, when the drawing holds a sample back.
+Without the word the sounds go by DMA, as in the original.
+
+The options go together, in any order, with the mission packs and with timedemo too:
+`WOLFV20 FULLDETAIL NODMA`, `SPEARV20 MISSION2 FULLDETAIL NODMA`, `WOLFV20 timedemo 0 NODMA`.
+
 ## Performance
 
 Frames per second on a Monotech NuXT v2.0 (NEC V20 at 9.55 MHz, Trident TVGA9000i on the 8-bit
@@ -83,6 +97,8 @@ effects.
 | 4-pixel columns | walls and sprites in 4-pixel columns | 9.33 |
 | 4-pixel walls, distant sprites at full detail | sprites under 38 pixels at full detail | 8.71 |
 | **WOLFV20**, the default | as above, a smaller EXE | **8.71** [2] |
+| WOLFV20 NODMA (estimate) | as WOLFV20, Sound Blaster sound without DMA | 6.96-7.00 [6] |
+| WOLFV20 FULLDETAIL NODMA (estimate) | the original picture, Sound Blaster sound without DMA | 4.20-4.21 [6] |
 | SPEARV20 (estimate) | the same, for Spear of Destiny | 9.6-9.7 [3] |
 | SPEARV20 FULLDETAIL (estimate) | the original picture, for Spear of Destiny | 5.2 [3] |
 | Spear of Destiny, the original (estimate) | the original picture | 2.2 [3] |
@@ -105,13 +121,18 @@ cost what Spear of Destiny's do.
 [5] Measured with the build of round 7. WOLFV20 FULLDETAIL runs the same renderer, and its speed
 is estimated within 0.1% of that build's.
 
+[6] An estimate from the measurements above; NODMA has not run on the NuXT yet. The CPU sends
+each sample itself, about 7,000 a second while a sound plays, which costs about 17% of the
+speed at 4-pixel detail and 12% at full detail in the demos.
+
 Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
 sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
 "Demo" sign, and with sound off, the game runs a few percent faster than in these runs.
 
-On the NuXT used here, Sound Blaster digitized sound (DMA) made noise and put wrong pixels into
+On the NuXT used here, Sound Blaster digitized sound by DMA made noise and put wrong pixels into
 the status bar; another VGA game with Sound Blaster sound showed the same, and the fault was traced
-to that machine's DMA path, not to the game. With AdLib alone it plays clean.
+to that machine's DMA path, not to the game. With AdLib alone it plays clean. NODMA (under
+Running) plays the Sound Blaster's sounds without DMA, for such machines.
 
 ## Screenshots
 
@@ -131,8 +152,9 @@ WOLFV20 draws them by default:
 Each stage is one commit of this repository's history, built and checked on its own: its EXEs
 match the hashes in its HASHES file, both games' from the port on. Up to round 7 every frame of
 the demos is exactly the original's; the two stages after it trade picture for speed, the next
-one size; then come Spear of Destiny's mission packs and full detail as an option. The short
-codes (T06, R2, SP4, ...) name the techniques; the source's comments use them.
+one size; then come Spear of Destiny's mission packs and two options, full detail and Sound
+Blaster sound without DMA. The short codes (T06, R2, SP4, ...) name the techniques; the
+source's comments use them.
 
 1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
 2. **Round 1**: the raycaster's loop rewritten for the V20 (T06) with ray interpolation (T05); compiled scalers in a compact encoding (T02, T03, T20); near ScalePost (T08); the visibility map cleared only when its frame stamp wraps (T09); `rep outsb` palette loads (T43).
@@ -147,6 +169,7 @@ codes (T06, R2, SP4, ...) name the techniques; the source's comments use them.
 11. **WOLFV20 and SPEARV20** (SLIM): no signon picture, PC-13 screen, boss key or printf, and no copy-protection quiz in Spear; a loading line instead. 70 KB smaller, the same speed.
 12. **The mission packs** (SPEARV20): `SPEARV20 MISSION2` or `MISSION3` plays FormGen's Mission 2 (Return to Danger) or Mission 3 (Ultimate Challenge) from their own files, each with its own settings and saved games.
 13. **FULLDETAIL** (WOLFV20, SPEARV20): both renderers in one EXE; `FULLDETAIL` on the command line runs round 7's, every frame the original's. Chosen once at start-up, with no cost to either mode.
+14. **NODMA** (WOLFV20, SPEARV20): `NODMA` on the command line plays the Sound Blaster's digitized sounds without DMA, the CPU sending each sample to the card, for machines whose DMA spoils the screen or the sound.
 
 ## Building
 
@@ -169,8 +192,8 @@ publishes a release with the EXEs and a zip of the EXEs, this README and the lic
 The EXEs of this revision, as built with the toolchain above:
 
 ```
-497a350ee4d9c69dea6b2cd66248b3261fdb54652a2dbc09a2d0850a950459be  WOLFV20.EXE
-ea8e234aea1a671e5d5651e8ffe8bddf911d305d4a8a1076bc3b9821c853672a  SPEARV20.EXE
+406c21fdd7bd06042f3770f5aa905dbe16f0b4d4840eae44486ff269cf284082  WOLFV20.EXE
+3629e5ae50ce6d728fb4d26c4b54abac994531e9b2fb8e7dccbdb7a089306c25  SPEARV20.EXE
 ```
 
 ## Credits and license

@@ -1391,3 +1391,6 @@ _LG3FxStep:
 .out:							; (one OPLOUT for the three writes)
 	OPLOUT
 	ret
+
+; NODMA: digitized sound through the DSP's direct DAC; NDt0, NDSwitchIn
+%include "NODMA.INC"

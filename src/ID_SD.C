@@ -117,6 +117,7 @@ extern	void __cdecl	LG3SetFXInst(Instrument far *inst,byte m,byte c);
 extern	word __cdecl	LG3MusicNear(void);
 extern	word __cdecl	LG3FxCount(void);
 extern	void __cdecl	LG3FxStep(void);
+#include "NODMA.H"
 
 // Variables marked volatile below are written by the timer ISRs (ID_SD_A.ASM,
 // SDL_DigitizedDone, SDL_SBService) and read by the game, or the reverse.
@@ -241,7 +242,7 @@ static void
 SDL_SetTimer0(word speed)
 {
 #ifndef TPROF	// If using Borland's profiling, don't screw with the timer
-	unsigned	flags = SDL_PushfCli();
+	unsigned	flags = SDL_PushfCli(); ND_SETTIMER0(speed)
 
 	outportb(0x43,0x36);				// Change timer 0
 	outportb(0x40,speed);
@@ -307,7 +308,7 @@ SDL_SetTimerSpeed(void)
 	{
 		rate = TickBase * 2;
 		isr = SDL_t0SlowAsmService;
-	}
+	} ND_OWNS(rate,isr)
 
 	if ((rate != TimerRate) || (isr != t53ISR))
 	{
@@ -340,7 +341,7 @@ SDL_SetTimerSpeed(void)
 		t53ISR = isr;
 		SDL_Popf(flags);
 		(void)old;
-	}
+	} ND_START(rate,isr)
 }
 
 //
@@ -707,7 +708,7 @@ SDL_StartSB(void)
 static void
 SDL_ShutSB(void)
 {
-	SDL_SBStopSample();
+	ND_SBSHUT();
 
 	if (SBProPresent)
 	{
@@ -1143,7 +1144,7 @@ SDL_PlayDigiSegment(memptr addr,word len)
 		SDL_SSPlaySample((byte huge *)MEMPTR(addr),len);
 		break;
 	case sds_SoundBlaster:
-		SDL_SBPlaySample((byte huge *)MEMPTR(addr),len);
+		ND_SBPLAY((byte huge *)MEMPTR(addr),len);
 		break;
 	}
 }
@@ -1175,7 +1176,7 @@ SD_StopDigitized(void)
 		SDL_SSStopSample();
 		break;
 	case sds_SoundBlaster:
-		SDL_SBStopSample();
+		ND_SBSTOP();
 		break;
 	}
 
@@ -2043,7 +2044,7 @@ SD_Startup(void)
 	}
 #endif
 
-	SoundUserHook = 0;
+	SoundUserHook = 0; ND_PARSE()
 
 	t0OldService = getvect(8);	// Get old timer 0 ISR
 
@@ -2509,3 +2510,7 @@ SD_MusicPlaying(void)
 
 	return(result);
 }
+
+
+// NODMA (NODMA.H): direct DAC digitized sound
+#include "NODMA.C"
