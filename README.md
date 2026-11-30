@@ -20,6 +20,13 @@ at 4.9 frames a second.
 For machines whose Sound Blaster DMA spoils the screen or the sound, as the NuXT's does, `NODMA`
 plays the digitized sounds without DMA.
 
+![Demo 0 on the NuXT: the original at 2.0 frames a second, WOLFV20 FULLDETAIL at 4.9, WOLFV20 at 8.7](docs/nuxt-fps.gif)
+
+*Demo 0 on a Monotech NuXT, side by side: the original (2.0 frames a second), WOLFV20
+FULLDETAIL (4.9) and WOLFV20 (8.7), each panel at the frame rate measured on the machine. A
+frame advances the game by at most a seventh of a second, so below 7 frames a second the game
+itself runs slower than real time: the original falls behind.*
+
 ## Requirements
 
 - A PC with a NEC V20 or V30, or any other CPU that has the 80186 instructions (80186, 80188,
@@ -76,8 +83,9 @@ here it made noise and put wrong pixels into the status bar (see Performance). `
 (or `SPEARV20 NODMA`; `/NODMA` and `-nodma` work too) plays the digitized sounds without DMA:
 the CPU sends each sample to the card itself, about 7,000 a second while a sound plays. In the
 game's sound menu set Digitized Sound to Sound Blaster, with AdLib music and AdLib sound
-effects. The game is slower while a sound plays: about 17% at 4-pixel detail and 12% at full
-detail in the demos. A sound can also run slightly long, when the drawing holds a sample back.
+effects. The game is slower while a sound plays: in demo 0 on the NuXT, 18% at 4-pixel detail
+and 12% at full detail. A sound can also run slightly long, when the drawing holds a sample
+back.
 Without the word the sounds go by DMA, as in the original.
 
 The options go together, in any order, with the mission packs and with timedemo too:
@@ -96,9 +104,9 @@ effects.
 | Rounds 1-7 (exact), and **WOLFV20 FULLDETAIL** | the original picture | **4.93** [5] |
 | 4-pixel columns | walls and sprites in 4-pixel columns | 9.33 |
 | 4-pixel walls, distant sprites at full detail | sprites under 38 pixels at full detail | 8.71 |
-| **WOLFV20**, the default | as above, a smaller EXE | **8.71** [2] |
-| WOLFV20 NODMA (estimate) | as WOLFV20, Sound Blaster sound without DMA | 6.96-7.00 [6] |
-| WOLFV20 FULLDETAIL NODMA (estimate) | the original picture, Sound Blaster sound without DMA | 4.20-4.21 [6] |
+| **WOLFV20**, the default | as above, a smaller EXE | **8.69** [2] |
+| WOLFV20 NODMA | as WOLFV20, Sound Blaster sound without DMA | 7.08 [6] |
+| WOLFV20 FULLDETAIL NODMA | the original picture, Sound Blaster sound without DMA | 4.31 [6] |
 | SPEARV20 (estimate) | the same, for Spear of Destiny | 9.6-9.7 [3] |
 | SPEARV20 FULLDETAIL (estimate) | the original picture, for Spear of Destiny | 5.2 [3] |
 | Spear of Destiny, the original (estimate) | the original picture | 2.2 [3] |
@@ -107,8 +115,8 @@ effects.
 
 [1] Measured with a build of that stage made before a later push-wall fix.
 
-[2] WOLFV20 is the build above it, made smaller; that does not change its speed, and the 8.71
-was measured with the build just before it.
+[2] WOLFV20 is the build above it, made smaller and with the FULLDETAIL and NODMA options;
+measured with release v0.1.0.
 
 [3] An estimate from the Wolfenstein 3D measurements: Spear of Destiny has not run on the NuXT
 yet.
@@ -118,12 +126,12 @@ recorded on the original maps: on the packs' maps the player mostly faces a wall
 so these are lighter scenes than the base game's demos. They show that the packs' maps and art
 cost what Spear of Destiny's do.
 
-[5] Measured with the build of round 7. WOLFV20 FULLDETAIL runs the same renderer, and its speed
-is estimated within 0.1% of that build's.
+[5] Measured with the build of round 7, and again with WOLFV20 FULLDETAIL of release v0.1.0,
+which runs the same renderer: 4.93 both times.
 
-[6] An estimate from the measurements above; NODMA has not run on the NuXT yet. The CPU sends
-each sample itself, about 7,000 a second while a sound plays, which costs about 17% of the
-speed at 4-pixel detail and 12% at full detail in the demos.
+[6] Measured with release v0.1.0. The CPU sends each sample itself, about 7,000 a second while
+a sound plays, which costs 18% of the speed at 4-pixel detail (7.08 against 8.69) and 12% at
+full detail (4.31 against 4.93).
 
 Two more modes were measured and left out of this release: 4-pixel walls with 2-pixel distant
 sprites (9.10) and 4 x 2 blocks, every row drawn twice (9.78). In real play, without the demos'
@@ -171,30 +179,47 @@ source's comments use them.
 13. **FULLDETAIL** (WOLFV20, SPEARV20): both renderers in one EXE; `FULLDETAIL` on the command line runs round 7's, every frame the original's. Chosen once at start-up, with no cost to either mode.
 14. **NODMA** (WOLFV20, SPEARV20): `NODMA` on the command line plays the Sound Blaster's digitized sounds without DMA, the CPU sending each sample to the card, for machines whose DMA spoils the screen or the sound.
 
+## Tried and dropped
+
+Not every idea paid. These were built or worked out, timed, and left out. The figures are
+estimates for the NuXT unless they say they were measured on it.
+
+**Slower, or no faster:**
+
+- **A face renderer** in place of the raycaster: each tile's visible wall faces precomputed and projected front to back into the columns. Visually equivalent, but about 4% slower: after rounds 3 to 6 the raycaster already costs about what another design costs on this CPU.
+- **Foveated detail**: full-detail columns in the centre, wider ones towards the edges. The centre carries the cost: about 6.6 frames a second in play, against 8.2 for 4-pixel columns everywhere.
+- **The 8087** for the divides and products: exact, but handing work to the 8087 over the 8-bit bus costs more than the V20's own MUL and DIV (an exchange about 134 clocks, an IDIV 65): 0.4 to 0.7% slower.
+- **The V20's own instructions** (bit fields, bit tests, nibble rotates, BCD strings): each is a 3- to 6-byte opcode, at 4 clocks a byte on this bus, and the game has no longer sequence for one of them to replace. The 80186 instructions the V20 also runs did pay (shifts by an immediate count, `rep outsb`).
+- **Drawing the columns plane by plane**, to save VGA plane switches: exact, but holding each post until its plane comes round costs about 280 clocks to save one 14-clock OUT.
+- **Word writes for pairs of columns**: the 8-bit bus splits every word into two byte cycles anyway, and the most it could save (about 1%) is less than holding each post until its partner is known.
+- **Floor and ceiling redrawn only where they changed, or never overdrawn**: exact, but finding and restoring the changed spans costs more than the writes it saves; `rep stosw` is the cheapest write this machine has.
+- **Rejecting wholly hidden sprites early**: the test costs as much as it saves; only about 1 sprite in 14 is wholly hidden.
+- **A pre-scaled weapon, or the weapon by latch copies**: the weapon is masked over a changing view, so latch copies cannot draw it exactly, and pre-scaled copies would take 3 to 17 KB of memory for each weapon frame to save about 1%.
+- **A fixed EMS window per level**: the page maps it would remove cost about 0.15% of a frame.
+- **A back buffer in RAM, copied to the VGA**: every pixel would cross the 8-bit bus twice.
+- **Dirty rectangles**: nearly every pixel of the view changes while the player moves.
+- **A panorama turned by hardware panning**: free only when turning on the spot; moving forward redraws six times the columns, and the projection bends the walls.
+- **Aligning code and data**: an 8-bit bus fetches a byte at a time, so alignment saves nothing.
+- **The 8088 ports' edits** (the 186 shifts split into 8086 ones): the V20 runs the 186 forms itself.
+
+**Blocked by this machine:**
+
+- **No chipset wait states for the VGA** (measured): at the FE2010A's fastest bus setting the TVGA9000i corrupts reads and writes; at the next one VGA writes are no faster, because the card itself holds the bus.
+- **A slower DRAM refresh** (measured): the NuXT has static RAM and runs no refresh at all.
+- **Hardware line doubling with a mid-frame split** (measured): the CRTC shows each row twice, so only half the rows are drawn (about 8% faster with 4 x 2 blocks), and a timer interrupt switches back to single rows for the status bar. On the TVGA9000i the split flickers in the status bar.
+- **A status bar drawn without VGA latch copies**, to avoid the grey dashes that the NuXT's Sound Blaster DMA leaves there: it could not help the noise, which comes from the same fault. NODMA avoids the DMA instead.
+
 ## Building
 
-On Linux, with GNU make and the pinned toolchain: Open Watcom v2 (snapshot 2026-11-01-Build)
-and NASM 2.14.02. `tools/toolchain.sh DIR` downloads both, checks their sha256 and builds NASM:
+On Linux with GNU make. `tools/toolchain.sh` downloads and checks the pinned toolchain (Open
+Watcom v2 snapshot 2026-11-01-Build and NASM 2.14.02), then:
 
     eval "$(tools/toolchain.sh "$HOME/wolfv20-tools")"
     make wolf spear check WATCOM=$WATCOM NASM=$NASM
 
-build/WOLFV20.EXE and build/SPEARV20.EXE then match HASHES byte for byte; another compiler or
-NASM version builds a working game with other bytes.
-
-Both EXEs build from this repository alone (`make` builds both): Spear of Destiny's palette is
-Wolfenstein's with two colours changed, which GAMEPAL.ASM makes from GAMEPAL.BIN. CI builds and
-checks both EXEs.
-
-The CI workflow (.github/workflows/build.yml) does the same on every push and, for a tag `v*`,
-publishes a release with the EXEs and a zip of the EXEs, this README and the license.
-
-The EXEs of this revision, as built with the toolchain above:
-
-```
-406c21fdd7bd06042f3770f5aa905dbe16f0b4d4840eae44486ff269cf284082  WOLFV20.EXE
-3629e5ae50ce6d728fb4d26c4b54abac994531e9b2fb8e7dccbdb7a089306c25  SPEARV20.EXE
-```
+This builds build/WOLFV20.EXE and build/SPEARV20.EXE and checks them against HASHES: with this
+toolchain they match byte for byte. CI does the same on every push and publishes a release for
+each `v*` tag.
 
 ## Credits and license
 
