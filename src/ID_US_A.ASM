@@ -111,3 +111,49 @@ _US_RndT:
 	mov	al,[es:bx+(_rndtable-rndindex)]	; TASM knew the offset (2): disp8
 	xor	ah,ah
 	retf
+
+;=================================================
+;
+; int US_CheckCPU (void)
+; 1 on a NEC V20 or V30, an 80186 or 80188, or any 286 or later: the CPUs that have the 186
+; instructions, which the game's code uses. On an 8088 or 8086 it prints a message and returns
+; 0, and main exits (exit undoes what the C library's start-up hooked). main calls it first: up
+; to the test only 8086 instructions run.
+;
+; Byte 60h is PUSHA on those CPUs. An 8088 or 8086 runs 60h-6Fh as the jumps 70h-7Fh: 60h is
+; JO, not taken here (XOR clears OF), and the NOP after it is its displacement.
+;
+;=================================================
+
+global	_US_CheckCPU
+_US_CheckCPU:
+	xor	ax,ax
+	mov	dx,sp
+	db	60h			; PUSHA, or JO $+3 on an 8088
+	nop
+	sub	dx,sp			; 16 after PUSHA, 0 on an 8088
+	add	sp,dx
+	or	dx,dx
+	jz	.old
+	inc	ax
+	retf
+
+.old:
+	push	ds
+	push	cs
+	pop	ds
+	mov	dx,.message
+	mov	ah,9
+	int	21h
+	pop	ds
+	xor	ax,ax
+	retf
+
+.message:
+%ifdef SPEAR
+	db	'SPEARV20'
+%else
+	db	'WOLFV20'
+%endif
+	db	' needs a NEC V20 or V30, an 80186 or 80188, or a 286 or later.',13,10
+	db	'An 8088 or 8086 cannot run it.',13,10,'$'

@@ -1583,6 +1583,8 @@ void    DemoLoop (void)
 
 char    *nosprtxt[] = {"nospr",nil};
 
+extern	int __cdecl US_CheckCPU (void);	// ID_US_A.ASM: 0 on an 8088 or 8086, with a message
+
 int main (void)
 {
 	int     i;
@@ -1602,6 +1604,9 @@ int main (void)
 	 exit(1);
 	}
 #endif
+
+	if (!US_CheckCPU ())		// first: nothing before it may use a 186 instruction
+		exit (1);
 
 	CheckForEpisodes();
 

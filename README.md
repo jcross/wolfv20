@@ -30,7 +30,8 @@ itself runs slower than real time: the original falls behind.*
 ## Requirements
 
 - A PC with a NEC V20 or V30, or any other CPU that has the 80186 instructions (80186, 80188,
-  and every 286 or later). An 8088 or 8086 cannot run it. An 8087 is not needed.
+  and every 286 or later). An 8088 or 8086 cannot run it: there the EXEs say so and quit.
+  An 8087 is not needed.
 - VGA. The work was measured on a Trident TVGA9000i on the 8-bit bus.
 - 640 KB of memory; EMS is recommended, as for the original game.
 - DOS (tested with PC DOS 7).
@@ -160,9 +161,9 @@ WOLFV20 draws them by default:
 Each stage is one commit of this repository's history, built and checked on its own: its EXEs
 match the hashes in its HASHES file, both games' from the port on. Up to round 7 every frame of
 the demos is exactly the original's; the two stages after it trade picture for speed, the next
-one size; then come Spear of Destiny's mission packs and two options, full detail and Sound
-Blaster sound without DMA. The short codes (T06, R2, SP4, ...) name the techniques; the
-source's comments use them.
+one size; then come Spear of Destiny's mission packs, two options, full detail and Sound
+Blaster sound without DMA, and a CPU check. The short codes (T06, R2, SP4, ...) name the
+techniques; the source's comments use them.
 
 1. **The port** to Open Watcom v2 (C99, 16-bit) and NASM: 186 instructions at most, no 286 or 386 code left, every frame as the original's; a `timedemo` option; Spear of Destiny 1.0 from the same tree (`SPEAR`).
 2. **Round 1**: the raycaster's loop rewritten for the V20 (T06) with ray interpolation (T05); compiled scalers in a compact encoding (T02, T03, T20); near ScalePost (T08); the visibility map cleared only when its frame stamp wraps (T09); `rep outsb` palette loads (T43).
@@ -178,6 +179,7 @@ source's comments use them.
 12. **The mission packs** (SPEARV20): `SPEARV20 MISSION2` or `MISSION3` plays FormGen's Mission 2 (Return to Danger) or Mission 3 (Ultimate Challenge) from their own files, each with its own settings and saved games.
 13. **FULLDETAIL** (WOLFV20, SPEARV20): both renderers in one EXE; `FULLDETAIL` on the command line runs round 7's, every frame the original's. Chosen once at start-up, with no cost to either mode.
 14. **NODMA** (WOLFV20, SPEARV20): `NODMA` on the command line plays the Sound Blaster's digitized sounds without DMA, the CPU sending each sample to the card, for machines whose DMA spoils the screen or the sound.
+15. **The CPU check** (WOLFV20, SPEARV20): on an 8088 or 8086, which lack the 186 instructions the game's code uses, the EXEs say so and quit instead of crashing.
 
 ## Tried and dropped
 
